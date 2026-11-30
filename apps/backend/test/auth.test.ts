@@ -138,6 +138,7 @@ class InMemoryAuthRepository implements AuthRepository {
         firstName,
         lastName: rest.join(' ') || null,
         profileImageUrl: null,
+        gender: null,
       };
       this.users.set(user.id, user);
     } else if (user.status !== 'ACTIVE') {
@@ -219,6 +220,15 @@ class InMemoryAuthRepository implements AuthRepository {
     if (data.lastName !== undefined) user.lastName = data.lastName;
     if (data.email !== undefined) user.email = data.email;
     if (data.profileImageUrl !== undefined) user.profileImageUrl = data.profileImageUrl;
+    if (data.gender !== undefined) user.gender = data.gender;
+    return user;
+  }
+
+  async updateCustomerPhone(userId: string, newPhone: string): Promise<CustomerAuthUser | null> {
+    const user = this.users.get(userId);
+    if (!user) return null;
+    user.phone = newPhone;
+    user.isPhoneVerified = true;
     return user;
   }
 }
@@ -400,11 +410,45 @@ test('customer profile can be retrieved and updated', async () => {
     fullName: 'New Customer Name',
     email: 'new@example.com',
     profileImageUrl: 'https://example.com/avatar.png',
+    gender: 'Female',
   });
   assert.equal(updated.fullName, 'New Customer Name');
   assert.equal(updated.email, 'new@example.com');
   assert.equal(updated.profileImageUrl, 'https://example.com/avatar.png');
+  assert.equal(updated.gender, 'Female');
   assert.equal(updated.phone, phone);
+});
+
+test('customer phone number change requires OTP verification and updates registered number', async () => {
+  const { service, otpProvider } = createHarness();
+  const oldPhone = '+919876543220';
+  await service.sendOtp(oldPhone);
+  const tokens = await service.verifyOtp({ phone: oldPhone, otp: otpProvider.code, fullName: 'Phone User' });
+
+  const newPhone = '+919876543221';
+  // Send phone change OTP
+  const sendResult = await service.sendPhoneChangeOtp(tokens.customer.id, newPhone);
+  assert.ok(sendResult.expiresIn > 0);
+  const otpCode = otpProvider.code;
+
+  // Cannot verify with incorrect OTP
+  await assertAppError(
+    service.verifyPhoneChange(tokens.customer.id, newPhone, '000000'),
+    'INVALID_OTP',
+  );
+
+  // Profile phone should still be oldPhone
+  const profileBefore = await service.getProfile(tokens.customer.id);
+  assert.equal(profileBefore.phone, oldPhone);
+
+  // Verify with correct OTP
+  const updatedProfile = await service.verifyPhoneChange(tokens.customer.id, newPhone, otpCode);
+  assert.equal(updatedProfile.phone, newPhone);
+  assert.equal(updatedProfile.isPhoneVerified, true);
+
+  // Profile after should be newPhone
+  const profileAfter = await service.getProfile(tokens.customer.id);
+  assert.equal(profileAfter.phone, newPhone);
 });
 
 test('authentication endpoints support registration, profile, refresh, and logout', async () => {

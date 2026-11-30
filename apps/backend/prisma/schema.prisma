@@ -162,6 +162,9 @@ model DriverProfile {
   currentLatitude     Decimal?  @db.Decimal(9, 6)
   currentLongitude    Decimal?  @db.Decimal(9, 6)
   locationUpdatedAt   DateTime?
+  locationAccuracy  Decimal?  @db.Decimal(8, 2)
+  locationHeading   Decimal?  @db.Decimal(5, 2)
+  locationSpeed     Decimal?  @db.Decimal(8, 2)
   preferredAreas      String[]  @default([])
   rating              Decimal?  @db.Decimal(3, 2)
   totalTrips          Int       @default(0)

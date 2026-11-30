@@ -38,7 +38,7 @@ corepack pnpm lint
 corepack pnpm typecheck
 ```
 
-Each app has its own `.env.example` for local configuration. Copy only the variables needed by an app into its `.env` file. Environment files are ignored by Git; do not commit secrets. Map routing requires an openrouteservice API key in `apps/backend/.env`; see [open-maps.md](./docs/open-maps.md) for provider setup, attribution, and usage limitations.
+Each app has its own `.env.example` for local configuration. Copy only the variables needed by an app into its `.env` file. Environment files are ignored by Git; do not commit secrets. Google Places and Routes server keys belong only in `apps/backend/.env`; restricted Google Maps Android/web keys belong in the corresponding mobile app `.env` files. See [open-maps.md](./docs/open-maps.md) for provider setup and key restrictions.
 
 ## Structure
 
@@ -55,4 +55,4 @@ packages/
 docs/                Architecture and setup documentation
 ```
 
-PostgreSQL and Prisma back the development backend. The backend proxies Photon and openrouteservice and exposes MapLibre/OpenFreeMap configuration; production map-provider capacity and commercial terms must be confirmed before launch. Socket.IO, Redis, payments, Firebase, and dispatch integrations are not connected.
+PostgreSQL and Prisma back the development backend. Google Places API (New) and Routes API provide search and routing, with Google Maps rendering in the mobile and web clients. Drivers launch external Google Maps navigation; RAVERO retains ownership of ride lifecycle and driver location updates. Socket.IO, Redis, payments, Firebase, and dispatch integrations are not connected.

@@ -103,7 +103,15 @@ class DriverApiClient {
     ).profile;
   }
 
-  async updateLocation(coordinates: { latitude: number; longitude: number }): Promise<void> {
+  async updateLocation(coordinates: {
+    latitude: number;
+    longitude: number;
+    accuracy?: number;
+    heading?: number;
+    speed?: number;
+    timestamp?: string;
+    activeRideId?: string;
+  }): Promise<void> {
     await this.request<{ updated: boolean }>('/api/v1/driver/location', {
       method: 'POST',
       body: JSON.stringify(coordinates),

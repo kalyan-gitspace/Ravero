@@ -1,7 +1,7 @@
 import { AppError } from '../errors/AppError.js';
 import { MemoryCache } from './cache.js';
-import { OpenRouteServiceClient } from './openRouteServiceClient.js';
-import { PhotonClient } from './photonClient.js';
+import { GooglePlacesClient } from './googlePlacesClient.js';
+import { GoogleRoutesClient } from './googleRoutesClient.js';
 import type {
   Coordinates,
   EtaResult,
@@ -16,19 +16,12 @@ const HYDERABAD_CENTER: Coordinates = { latitude: 17.385, longitude: 78.4867 };
 
 export const supportedRoutingProfiles = [
   'driving-car',
-  'driving-hgv',
-  'cycling-regular',
-  'cycling-road',
-  'cycling-mountain',
-  'foot-walking',
-  'foot-hiking',
 ] as const;
 const supportedRoutingProfileSet = new Set<string>(supportedRoutingProfiles);
 
 export interface MapsServiceOptions {
-  photon: PhotonClient;
-  routing: OpenRouteServiceClient;
-  tileStyleUrl: string;
+  places: GooglePlacesClient;
+  routing: GoogleRoutesClient;
   routingProfile: string;
   cacheTtlSeconds: number;
 }
@@ -40,8 +33,8 @@ export class MapsService {
   constructor(private readonly options: MapsServiceOptions) {
     this.cache = new MemoryCache({ maxEntries: 1000, defaultTtlSeconds: options.cacheTtlSeconds });
     this.config = {
-      tileStyleUrl: options.tileStyleUrl,
-      attribution: '© OpenStreetMap contributors · OpenFreeMap',
+      provider: 'google',
+      attribution: 'Google Maps',
       defaultCenter: HYDERABAD_CENTER,
       defaultZoom: 13,
       routingProfile: options.routingProfile,
@@ -62,7 +55,7 @@ export class MapsService {
     const cached = this.cache.get(key);
     if (cached) return cached as LocationSearchResult[];
 
-    const results = await this.options.photon.search(query, { limit, biasCoordinates });
+    const results = await this.options.places.search(query, { limit, biasCoordinates });
     this.cache.set(key, results);
     return results;
   }
@@ -72,7 +65,7 @@ export class MapsService {
     const cached = this.cache.get(key);
     if (cached) return cached as ReverseGeocodeResult;
 
-    const result = await this.options.photon.reverse(coordinates);
+    const result = await this.options.places.reverse(coordinates);
     this.cache.set(key, result);
     return result;
   }

@@ -131,10 +131,14 @@ function mapRide(booking: DriverBookingWithRelations): DriverRideRecord {
     pickup: {
       label: booking.pickupAddress.label,
       address: booking.pickupAddress.addressLine,
+      latitude: booking.pickupAddress.latitude === null ? 0 : Number(booking.pickupAddress.latitude),
+      longitude: booking.pickupAddress.longitude === null ? 0 : Number(booking.pickupAddress.longitude),
     },
     dropoff: {
       label: booking.dropoffAddress?.label ?? '',
       address: booking.dropoffAddress?.addressLine ?? '',
+      latitude: booking.dropoffAddress?.latitude === null ? 0 : Number(booking.dropoffAddress?.latitude ?? 0),
+      longitude: booking.dropoffAddress?.longitude === null ? 0 : Number(booking.dropoffAddress?.longitude ?? 0),
     },
     distanceKm: Number(booking.fareEstimate.distanceMeters) / 1000,
     estimatedDurationMinutes: booking.fareEstimate.estimatedDurationSeconds / 60,
@@ -349,12 +353,31 @@ export class PrismaDriverRepository implements DriverRepository {
   }
 
   async updateLocation(userId: string, coordinates: DriverCoordinates, now: Date): Promise<void> {
+    if (coordinates.activeRideId) {
+      const activeRide = await this.database.booking.findFirst({
+        where: {
+          id: coordinates.activeRideId,
+          driverId: userId,
+          status: { in: ['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'TRIP_STARTED'] },
+        },
+        select: { id: true },
+      });
+      if (!activeRide) {
+        throw new AppError(403, 'DRIVER_RIDE_LOCATION_FORBIDDEN', 'Location updates are not allowed for this ride.');
+      }
+    }
     const result = await this.database.driverProfile.updateMany({
-      where: { userId, isAvailable: true },
+      where: {
+        userId,
+        ...(coordinates.activeRideId ? {} : { isAvailable: true }),
+      },
       data: {
         currentLatitude: coordinates.latitude,
         currentLongitude: coordinates.longitude,
         locationUpdatedAt: now,
+        ...(coordinates.accuracy !== undefined ? { locationAccuracy: coordinates.accuracy } : {}),
+        ...(coordinates.heading !== undefined ? { locationHeading: coordinates.heading } : {}),
+        ...(coordinates.speed !== undefined ? { locationSpeed: coordinates.speed } : {}),
       },
     });
     if (result.count > 0) return;

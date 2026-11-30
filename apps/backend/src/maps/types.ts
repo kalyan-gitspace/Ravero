@@ -82,8 +82,8 @@ export interface EtaResult {
 }
 
 export interface MapConfig {
-  tileStyleUrl: string;
-  attribution: string;
+  provider: 'google';
+  attribution: 'Google Maps';
   defaultCenter: Coordinates;
   defaultZoom: number;
   routingProfile: string;

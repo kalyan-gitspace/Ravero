@@ -3,7 +3,6 @@
   "version": "1.0.0",
   "main": "expo-router/entry",
   "dependencies": {
-    "@maplibre/maplibre-react-native": "^11.5.1",
     "@ravero/design-tokens": "workspace:*",
     "@ravero/shared": "workspace:*",
     "expo": "~58.0.26",
@@ -11,8 +10,10 @@
     "expo-router": "~58.0.32",
     "expo-secure-store": "~58.0.3",
     "expo-status-bar": "~58.0.5",
+    "expo-task-manager": "~58.0.14",
     "react": "19.3.0",
     "react-native": "0.88.1",
+    "react-native-maps": "1.29.11",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.30.1"
   },

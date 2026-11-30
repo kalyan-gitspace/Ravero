@@ -9,7 +9,6 @@
     "scheme": "raverodriver",
     "plugins": [
       "expo-router",
-      "@maplibre/maplibre-react-native",
       "expo-secure-store",
       [
         "expo-location",
@@ -22,6 +21,7 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.ravero.driver",
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",

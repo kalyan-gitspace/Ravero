@@ -71,6 +71,19 @@ export class DriverService {
     ) {
       throw new AppError(400, 'DRIVER_LOCATION_INVALID', 'The location coordinates are invalid.');
     }
+    if (coordinates.accuracy !== undefined && (!Number.isFinite(coordinates.accuracy) || coordinates.accuracy < 0)) {
+      throw new AppError(400, 'DRIVER_LOCATION_INVALID', 'The location accuracy is invalid.');
+    }
+    if (coordinates.timestamp) {
+      const timestamp = new Date(coordinates.timestamp);
+      if (
+        !Number.isFinite(timestamp.getTime()) ||
+        timestamp.getTime() > this.now().getTime() + 30_000 ||
+        timestamp.getTime() < this.now().getTime() - 30_000
+      ) {
+        throw new AppError(400, 'DRIVER_LOCATION_STALE', 'The device location timestamp is stale or invalid.');
+      }
+    }
     return this.repository.updateLocation(userId, coordinates, this.now());
   }
 

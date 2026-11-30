@@ -39,7 +39,7 @@ export function calculateAutoFare(distanceMeters: unknown): AutoFare {
     !Number.isFinite(distanceMeters) ||
     distanceMeters <= 0
   ) {
-    throw new AppError(400, 'INVALID_ROUTE_DISTANCE', 'A positive, finite ORS route distance is required.');
+    throw new AppError(400, 'INVALID_ROUTE_DISTANCE', 'A positive, finite route distance is required.');
   }
 
   const distanceCm = Math.round(distanceMeters * 100);

@@ -1,6 +1,20 @@
-import { CircleUserRound, LogOut } from 'lucide-react-native';
+import {
+  CheckCircle2,
+  ChevronRight,
+  CircleUserRound,
+  Gift,
+  HelpCircle,
+  Inbox,
+  LogOut,
+  Pencil,
+  Settings,
+  ShieldCheck,
+  UserCog,
+  Wallet,
+} from 'lucide-react-native';
+import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../../components/Icon';
@@ -8,55 +22,27 @@ import { useCustomerAuth } from '../../components/auth/AuthProvider';
 import { ApiError } from '../../src/api/client';
 
 export default function ProfileScreen() {
-  const { customer, getProfile, updateProfile, logout } = useCustomerAuth();
+  const router = useRouter();
+  const { customer, getProfile, logout } = useCustomerAuth();
   const insets = useSafeAreaInsets();
-  const [fullName, setFullName] = useState(customer?.fullName ?? '');
-  const [email, setEmail] = useState(customer?.email ?? '');
-  const [message, setMessage] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    void getProfile()
-      .then((profile) => {
-        if (!active) return;
-        setFullName(profile.fullName ?? '');
-        setEmail(profile.email ?? '');
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setMessage(
-            error instanceof ApiError
-              ? error.message
-              : 'Could not load your profile. Please try again.',
-          );
-        }
-      });
+    void getProfile().catch((error: unknown) => {
+      if (active) {
+        setMessage(
+          error instanceof ApiError
+            ? error.message
+            : 'Could not load your profile. Please try again.',
+        );
+      }
+    });
     return () => {
       active = false;
     };
   }, [getProfile]);
-
-  const saveProfile = async () => {
-    if (fullName.trim().length < 2) {
-      setMessage('Enter a full name of at least two characters.');
-      return;
-    }
-
-    setSaving(true);
-    setMessage(null);
-    try {
-      await updateProfile({ fullName: fullName.trim(), email: email.trim() || null });
-      setMessage('Your profile has been updated.');
-    } catch (error) {
-      setMessage(
-        error instanceof ApiError ? error.message : 'Could not save your profile. Please try again.',
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const signOut = async () => {
     setLoggingOut(true);
@@ -70,52 +56,172 @@ export default function ProfileScreen() {
   };
 
   return (
-    <ScrollView contentContainerStyle={[styles.content, { paddingBottom: 112 + insets.bottom }]}>
+    <ScrollView
+      contentContainerStyle={[styles.content, { paddingBottom: 112 + insets.bottom }]}
+      showsVerticalScrollIndicator={false}
+    >
       <Text style={styles.title}>Your profile</Text>
+
+      {/* Profile Summary Card */}
       <View style={styles.profileCard}>
         <View style={styles.avatar}>
-          <Icon color={colors.textSecondary} icon={CircleUserRound} size={30} />
+          <Icon color={colors.black} icon={CircleUserRound} size={32} />
         </View>
         <View style={styles.profileCopy}>
-          <Text style={styles.name}>{customer?.fullName || 'RAVERO customer'}</Text>
-          <Text style={styles.description}>{customer?.phone}</Text>
-          <Text style={styles.description}>
-            {customer?.isPhoneVerified ? 'Mobile number verified' : 'Mobile number not verified'}
+          <Text numberOfLines={1} style={styles.name}>
+            {customer?.fullName || 'RAVERO customer'}
           </Text>
+          <Text style={styles.phone}>{customer?.phone || 'No phone registered'}</Text>
+          <View style={styles.verificationBadge}>
+            <Icon
+              color={customer?.isPhoneVerified ? '#008000' : colors.textSecondary}
+              icon={CheckCircle2}
+              size={13}
+            />
+            <Text
+              style={[
+                styles.verificationText,
+                customer?.isPhoneVerified && styles.verificationTextVerified,
+              ]}
+            >
+              {customer?.isPhoneVerified ? 'Mobile number verified' : 'Mobile number not verified'}
+            </Text>
+          </View>
         </View>
+        <Pressable
+          accessibilityHint="Opens edit profile screen"
+          accessibilityLabel="Edit profile"
+          accessibilityRole="button"
+          onPress={() => router.push('/edit-profile')}
+          style={({ pressed }) => [styles.editButton, pressed && styles.pressed]}
+        >
+          <Icon color={colors.black} icon={Pencil} size={18} />
+        </Pressable>
       </View>
-      <Text style={styles.sectionTitle}>Personal details</Text>
-      <Text style={styles.fieldLabel}>Full name</Text>
-      <TextInput
-        accessibilityLabel="Full name"
-        autoCapitalize="words"
-        onChangeText={setFullName}
-        style={styles.input}
-        value={fullName}
-      />
-      <Text style={styles.fieldLabel}>Email</Text>
-      <TextInput
-        accessibilityLabel="Email"
-        autoCapitalize="none"
-        keyboardType="email-address"
-        onChangeText={setEmail}
-        style={styles.input}
-        value={email}
-      />
-      {message ? <Text style={styles.message}>{message}</Text> : null}
+
+      {message ? <Text style={styles.messageText}>{message}</Text> : null}
+
+      {/* 2 × 2 Quick-Access Buttons */}
+      <Text style={styles.sectionHeading}>Quick access</Text>
+      <View style={styles.quickGrid}>
+        <Pressable
+          accessibilityHint="View wallet balance and history"
+          accessibilityLabel="E-wallet"
+          accessibilityRole="button"
+          onPress={() => router.push('/wallet')}
+          style={({ pressed }) => [styles.quickButton, pressed && styles.pressed]}
+        >
+          <View style={styles.quickIconWrap}>
+            <Icon color={colors.black} icon={Wallet} size={22} />
+          </View>
+          <Text style={styles.quickButtonTitle}>E-wallet</Text>
+          <Text style={styles.quickButtonSubtitle}>Balance & transactions</Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityHint="Customer support and FAQs"
+          accessibilityLabel="Help"
+          accessibilityRole="button"
+          onPress={() => router.push('/help')}
+          style={({ pressed }) => [styles.quickButton, pressed && styles.pressed]}
+        >
+          <View style={styles.quickIconWrap}>
+            <Icon color={colors.black} icon={HelpCircle} size={22} />
+          </View>
+          <Text style={styles.quickButtonTitle}>Help</Text>
+          <Text style={styles.quickButtonSubtitle}>Support & FAQs</Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityHint="Customer notifications and messages"
+          accessibilityLabel="Inbox"
+          accessibilityRole="button"
+          onPress={() => router.push('/notifications')}
+          style={({ pressed }) => [styles.quickButton, pressed && styles.pressed]}
+        >
+          <View style={styles.quickIconWrap}>
+            <Icon color={colors.black} icon={Inbox} size={22} />
+          </View>
+          <Text style={styles.quickButtonTitle}>Inbox</Text>
+          <Text style={styles.quickButtonSubtitle}>Notifications & alerts</Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityHint="Account security and privacy settings"
+          accessibilityLabel="Security"
+          accessibilityRole="button"
+          onPress={() => router.push('/security')}
+          style={({ pressed }) => [styles.quickButton, pressed && styles.pressed]}
+        >
+          <View style={styles.quickIconWrap}>
+            <Icon color={colors.black} icon={ShieldCheck} size={22} />
+          </View>
+          <Text style={styles.quickButtonTitle}>Security</Text>
+          <Text style={styles.quickButtonSubtitle}>Privacy & login safety</Text>
+        </Pressable>
+      </View>
+
+      {/* Additional Profile Options */}
+      <Text style={styles.sectionHeading}>More options</Text>
+      <View style={styles.optionsList}>
+        <Pressable
+          accessibilityHint="Open app settings"
+          accessibilityLabel="Settings"
+          accessibilityRole="button"
+          onPress={() => router.push('/settings')}
+          style={({ pressed }) => [styles.optionRow, pressed && styles.pressed]}
+        >
+          <View style={styles.optionIconWrap}>
+            <Icon color={colors.black} icon={Settings} size={19} />
+          </View>
+          <Text style={styles.optionText}>Settings</Text>
+          <Icon color={colors.textSecondary} icon={ChevronRight} size={18} />
+        </Pressable>
+
+        <View style={styles.divider} />
+
+        <Pressable
+          accessibilityHint="Refer friends to RAVERO"
+          accessibilityLabel="Refer Friends"
+          accessibilityRole="button"
+          onPress={() => router.push('/refer')}
+          style={({ pressed }) => [styles.optionRow, pressed && styles.pressed]}
+        >
+          <View style={styles.optionIconWrap}>
+            <Icon color={colors.black} icon={Gift} size={19} />
+          </View>
+          <Text style={styles.optionText}>Refer Friends</Text>
+          <Icon color={colors.textSecondary} icon={ChevronRight} size={18} />
+        </Pressable>
+
+        <View style={styles.divider} />
+
+        <Pressable
+          accessibilityHint="Manage your account data and privacy"
+          accessibilityLabel="Account Management"
+          accessibilityRole="button"
+          onPress={() => router.push('/account-management')}
+          style={({ pressed }) => [styles.optionRow, pressed && styles.pressed]}
+        >
+          <View style={styles.optionIconWrap}>
+            <Icon color={colors.black} icon={UserCog} size={19} />
+          </View>
+          <Text style={styles.optionText}>Account Management</Text>
+          <Icon color={colors.textSecondary} icon={ChevronRight} size={18} />
+        </Pressable>
+      </View>
+
+      {/* Logout Button */}
       <Pressable
-        accessibilityRole="button"
-        disabled={saving}
-        onPress={() => void saveProfile()}
-        style={[styles.primaryButton, saving && styles.disabled]}
-      >
-        <Text style={styles.primaryButtonText}>{saving ? 'Saving…' : 'Save changes'}</Text>
-      </Pressable>
-      <Pressable
+        accessibilityLabel="Log out"
         accessibilityRole="button"
         disabled={loggingOut}
         onPress={() => void signOut()}
-        style={[styles.logoutButton, loggingOut && styles.disabled]}
+        style={({ pressed }) => [
+          styles.logoutButton,
+          loggingOut && styles.disabled,
+          pressed && styles.pressed,
+        ]}
       >
         <Icon icon={LogOut} size={18} />
         <Text style={styles.logoutText}>{loggingOut ? 'Signing out…' : 'Log out'}</Text>
@@ -128,6 +234,7 @@ const styles = StyleSheet.create({
   content: {
     padding: spacing.lg,
     paddingTop: spacing.xl,
+    backgroundColor: colors.white,
   },
   title: {
     color: colors.black,
@@ -143,6 +250,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radii.lg,
+    backgroundColor: colors.white,
   },
   avatar: {
     width: 52,
@@ -154,59 +262,117 @@ const styles = StyleSheet.create({
   },
   profileCopy: {
     flex: 1,
+    minWidth: 0,
   },
   name: {
     color: colors.black,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '700',
   },
-  description: {
-    marginTop: 4,
+  phone: {
+    marginTop: 2,
     color: colors.textSecondary,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  sectionTitle: {
-    marginTop: spacing.xl,
-    color: colors.black,
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  fieldLabel: {
-    marginTop: spacing.lg,
-    marginBottom: spacing.sm,
-    color: colors.black,
     fontSize: 13,
+  },
+  verificationBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+  },
+  verificationText: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  verificationTextVerified: {
+    color: '#008000',
     fontWeight: '600',
   },
-  input: {
-    minHeight: 50,
-    paddingHorizontal: spacing.md,
+  editButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radii.md,
     backgroundColor: colors.greyLight,
-    color: colors.black,
-    fontSize: 14,
-  },
-  message: {
-    marginTop: spacing.md,
-    color: colors.textSecondary,
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  primaryButton: {
-    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: spacing.lg,
-    borderRadius: radii.md,
-    backgroundColor: colors.black,
+    marginLeft: spacing.xs,
   },
-  primaryButtonText: {
-    color: colors.white,
+  sectionHeading: {
+    marginTop: spacing.xl,
+    marginBottom: spacing.sm,
+    color: colors.black,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  quickGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  quickButton: {
+    width: '48%',
+    flexGrow: 1,
+    minHeight: 104,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    backgroundColor: colors.white,
+    justifyContent: 'space-between',
+  },
+  quickIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: radii.md,
+    backgroundColor: colors.greyLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.xs,
+  },
+  quickButtonTitle: {
+    color: colors.black,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  quickButtonSubtitle: {
+    marginTop: 2,
+    color: colors.textSecondary,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  optionsList: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    backgroundColor: colors.white,
+    paddingHorizontal: spacing.md,
+  },
+  optionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  optionIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.greyLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  optionText: {
+    flex: 1,
+    color: colors.black,
     fontSize: 14,
     fontWeight: '600',
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.border,
   },
   logoutButton: {
     minHeight: 48,
@@ -214,7 +380,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
-    marginTop: spacing.md,
+    marginTop: spacing.xl,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radii.md,
@@ -225,7 +391,15 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
+  messageText: {
+    marginTop: spacing.sm,
+    color: colors.textSecondary,
+    fontSize: 12,
+  },
   disabled: {
     opacity: 0.6,
+  },
+  pressed: {
+    opacity: 0.7,
   },
 });

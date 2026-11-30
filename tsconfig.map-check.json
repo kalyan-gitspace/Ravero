@@ -1,0 +1,7 @@
+{
+  "extends": "./apps/customer-mobile/tsconfig.json",
+  "include": [
+    "apps/customer-mobile/app/location-map.web.tsx"
+  ],
+  "exclude": []
+}

@@ -5,8 +5,8 @@ import { env } from '../config/env.js';
 import { AppError } from '../errors/AppError.js';
 import { createFareRouteToken } from '../booking/routeQuote.js';
 import { MapsService, supportedRoutingProfiles } from '../maps/service.js';
-import { OpenRouteServiceClient } from '../maps/openRouteServiceClient.js';
-import { PhotonClient } from '../maps/photonClient.js';
+import { GooglePlacesClient } from '../maps/googlePlacesClient.js';
+import { GoogleRoutesClient } from '../maps/googleRoutesClient.js';
 import type { Coordinates } from '../maps/types.js';
 import { createRateLimit } from '../middleware/rateLimit.js';
 import { requireCustomer } from '../middleware/requireCustomer.js';
@@ -53,17 +53,15 @@ const etaSchema = z.object({
 }).strict();
 
 const defaultMapsService = new MapsService({
-  photon: new PhotonClient({
-    baseUrl: env.PHOTON_BASE_URL,
+  places: new GooglePlacesClient({
+    apiKey: env.GOOGLE_PLACES_API_KEY,
     timeoutMs: env.MAPS_REQUEST_TIMEOUT_MS,
   }),
-  routing: new OpenRouteServiceClient({
-    baseUrl: env.OPENROUTESERVICE_BASE_URL,
-    apiKey: env.OPENROUTESERVICE_API_KEY,
+  routing: new GoogleRoutesClient({
+    apiKey: env.GOOGLE_ROUTES_API_KEY,
     timeoutMs: env.MAPS_REQUEST_TIMEOUT_MS,
   }),
-  tileStyleUrl: env.MAP_TILE_STYLE_URL,
-  routingProfile: env.OPENROUTESERVICE_PROFILE,
+  routingProfile: 'driving-car',
   cacheTtlSeconds: env.MAPS_CACHE_TTL_SECONDS,
 });
 

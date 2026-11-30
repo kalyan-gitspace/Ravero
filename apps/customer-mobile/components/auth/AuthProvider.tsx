@@ -13,7 +13,14 @@ interface AuthContextValue {
   verifyOtp(phone: string, otp: string): Promise<'complete-profile' | 'authenticated'>;
   completeProfile(fullName: string, email?: string): Promise<void>;
   getProfile(): Promise<CustomerProfile>;
-  updateProfile(data: { fullName?: string; email?: string | null }): Promise<void>;
+  updateProfile(data: {
+    fullName?: string;
+    email?: string | null;
+    gender?: string | null;
+    profileImageUrl?: string | null;
+  }): Promise<CustomerProfile>;
+  sendPhoneChangeOtp(newPhone: string): Promise<SendOtpResponse>;
+  verifyPhoneChange(newPhone: string, otp: string): Promise<CustomerProfile>;
   logout(): Promise<void>;
 }
 
@@ -104,12 +111,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateProfile = useCallback(
-    async (data: { fullName?: string; email?: string | null }) => {
+    async (data: {
+      fullName?: string;
+      email?: string | null;
+      gender?: string | null;
+      profileImageUrl?: string | null;
+    }) => {
       const updatedCustomer = await customerApi.updateProfile(data);
       setCustomer(updatedCustomer);
+      return updatedCustomer;
     },
     [],
   );
+
+  const sendPhoneChangeOtp = useCallback(async (newPhone: string) => {
+    const result = await customerApi.sendPhoneChangeOtp(newPhone);
+    setDevelopmentOtp(result.developmentOtp ?? null);
+    return result;
+  }, []);
+
+  const verifyPhoneChange = useCallback(async (newPhone: string, otp: string) => {
+    const updatedCustomer = await customerApi.verifyPhoneChange(newPhone, otp);
+    setCustomer(updatedCustomer);
+    setDevelopmentOtp(null);
+    return updatedCustomer;
+  }, []);
 
   const getProfile = useCallback(async () => {
     const profile = await customerApi.getProfile();
@@ -138,6 +164,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       completeProfile,
       getProfile,
       updateProfile,
+      sendPhoneChangeOtp,
+      verifyPhoneChange,
       logout,
     }),
     [
@@ -150,6 +178,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       completeProfile,
       getProfile,
       updateProfile,
+      sendPhoneChangeOtp,
+      verifyPhoneChange,
       logout,
     ],
   );

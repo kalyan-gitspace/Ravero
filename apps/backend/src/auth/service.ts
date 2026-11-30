@@ -32,6 +32,7 @@ export interface CustomerProfileResponse {
   phone: string;
   email: string | null;
   profileImageUrl: string | null;
+  gender: string | null;
   status: string;
   isPhoneVerified: boolean;
 }
@@ -51,6 +52,7 @@ function toCustomerResponse(user: CustomerAuthUser): CustomerProfileResponse {
     phone: user.phone,
     email: user.email,
     profileImageUrl: user.profileImageUrl,
+    gender: user.gender ?? null,
     status: user.status,
     isPhoneVerified: user.isPhoneVerified,
   };
@@ -258,13 +260,19 @@ export class CustomerAuthService {
 
   async updateProfile(
     userId: string,
-    data: { fullName?: string; email?: string | null; profileImageUrl?: string | null },
+    data: {
+      fullName?: string;
+      email?: string | null;
+      profileImageUrl?: string | null;
+      gender?: string | null;
+    },
   ): Promise<CustomerProfileResponse> {
     const profileUpdate: {
       firstName?: string;
       lastName?: string | null;
       email?: string | null;
       profileImageUrl?: string | null;
+      gender?: string | null;
     } = {};
     if (data.fullName !== undefined) {
       const [firstName, ...remainingName] = data.fullName.trim().split(/\s+/);
@@ -273,6 +281,7 @@ export class CustomerAuthService {
     }
     if (data.email !== undefined) profileUpdate.email = data.email;
     if (data.profileImageUrl !== undefined) profileUpdate.profileImageUrl = data.profileImageUrl;
+    if (data.gender !== undefined) profileUpdate.gender = data.gender;
 
     try {
       const user = await this.repository.updateCustomerProfile(userId, profileUpdate);
@@ -286,6 +295,59 @@ export class CustomerAuthService {
       }
       throw error;
     }
+  }
+
+  async sendPhoneChangeOtp(
+    userId: string,
+    newPhone: string,
+  ): Promise<{ expiresIn: number; developmentCode?: string }> {
+    const currentUser = await this.repository.getCustomerProfile(userId);
+    if (!currentUser) {
+      throw new AppError(404, 'CUSTOMER_NOT_FOUND', 'Customer profile was not found.');
+    }
+    if (currentUser.phone === newPhone) {
+      throw new AppError(400, 'SAME_PHONE_NUMBER', 'New phone number must be different from your current number.');
+    }
+    const existing = await this.repository.getCustomerByPhone(newPhone);
+    if (existing && existing.id !== userId) {
+      throw new AppError(409, 'PHONE_ALREADY_IN_USE', 'That phone number is already registered.');
+    }
+    return this.sendOtp(newPhone);
+  }
+
+  async verifyPhoneChange(
+    userId: string,
+    newPhone: string,
+    otp: string,
+  ): Promise<CustomerProfileResponse> {
+    const now = this.now();
+    const challenge = await this.repository.getActiveOtpChallenge(newPhone);
+    if (!challenge) {
+      throw new AppError(400, 'OTP_NOT_FOUND', 'No active code is available for this number.');
+    }
+    if (challenge.expiresAt <= now) {
+      throw new AppError(400, 'OTP_EXPIRED', 'The code has expired. Request a new code.');
+    }
+    if (challenge.attempts >= challenge.maxAttempts) {
+      throw new AppError(429, 'OTP_ATTEMPTS_EXCEEDED', 'Too many incorrect attempts. Request a new code.');
+    }
+
+    const candidateHash = hashOtp(newPhone, otp, this.options.otpHashSecret);
+    if (!safeEqualHex(challenge.codeHash, candidateHash)) {
+      await this.repository.incrementOtpAttempts(challenge.id, now);
+      throw new AppError(400, 'INVALID_OTP', 'The code is incorrect.');
+    }
+
+    const consumed = await this.repository.consumeOtpChallenge(challenge.id, candidateHash, now);
+    if (!consumed) {
+      throw new AppError(400, 'OTP_ALREADY_USED', 'The code is no longer valid. Request a new code.');
+    }
+
+    const updatedUser = await this.repository.updateCustomerPhone(userId, newPhone);
+    if (!updatedUser) {
+      throw new AppError(404, 'CUSTOMER_NOT_FOUND', 'Customer profile was not found.');
+    }
+    return toCustomerResponse(updatedUser);
   }
 
   private createTokenResponse(

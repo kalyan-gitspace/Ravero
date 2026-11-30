@@ -41,5 +41,15 @@ export const updateCustomerProfileSchema = z
     fullName: z.string().trim().min(2).max(150).optional(),
     email: emailSchema.nullable().optional(),
     profileImageUrl: profileImageSchema.nullable().optional(),
+    gender: z.enum(['Male', 'Female', 'Others']).nullable().optional(),
   })
   .refine((value) => Object.keys(value).length > 0, 'At least one profile field must be provided.');
+
+export const sendPhoneChangeOtpSchema = z.object({
+  newPhone: normalizedPhoneSchema,
+});
+
+export const verifyPhoneChangeSchema = z.object({
+  newPhone: normalizedPhoneSchema,
+  otp: z.string().regex(/^\d{6}$/),
+});

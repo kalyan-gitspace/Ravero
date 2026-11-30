@@ -11,6 +11,7 @@ import type {
   CustomerBooking,
   MapConfig,
   MapEta,
+  DriverLiveLocation,
   MapRoute,
   LocationSuggestion,
   SelectedLocation,
@@ -73,11 +74,30 @@ class CustomerApiClient {
     fullName?: string;
     email?: string | null;
     profileImageUrl?: string | null;
+    gender?: string | null;
   }): Promise<CustomerProfile> {
     const result = await this.request<{ customer: CustomerProfile }>('/api/v1/customer/profile', {
       method: 'PATCH',
       body: JSON.stringify(data),
     });
+    return result.customer;
+  }
+
+  async sendPhoneChangeOtp(newPhone: string): Promise<SendOtpResponse> {
+    return this.request('/api/v1/customer/profile/send-phone-otp', {
+      method: 'POST',
+      body: JSON.stringify({ newPhone }),
+    });
+  }
+
+  async verifyPhoneChange(newPhone: string, otp: string): Promise<CustomerProfile> {
+    const result = await this.request<{ customer: CustomerProfile }>(
+      '/api/v1/customer/profile/verify-phone-change',
+      {
+        method: 'POST',
+        body: JSON.stringify({ newPhone, otp }),
+      },
+    );
     return result.customer;
   }
 
@@ -195,6 +215,12 @@ class CustomerApiClient {
       `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}`,
     );
     return result.booking;
+  }
+
+  async getDriverLocation(bookingId: string): Promise<DriverLiveLocation> {
+    return this.request<DriverLiveLocation>(
+      `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/driver-location`,
+    );
   }
 
   async cancelBooking(bookingId: string): Promise<CustomerBooking> {

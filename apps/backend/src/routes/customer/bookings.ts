@@ -8,6 +8,7 @@ import { validateBody } from '../../middleware/validateRequest.js';
 import { customerAuthService } from '../../auth/runtime.js';
 import { CustomerBookingService } from '../../booking/service.js';
 import { PrismaBookingRepository } from '../../booking/prismaRepository.js';
+import { prisma } from '../../db/client.js';
 import type { CreateBookingInput } from '../../booking/types.js';
 
 const stopLocationSchema = z.object({
@@ -118,6 +119,63 @@ export function createBookingRouter(): Router {
     if (!auth) throw new AppError(401, 'AUTHENTICATION_REQUIRED', 'Authentication is required.');
     const booking = await bookingService.get(auth.userId, request.params.bookingId);
     response.json({ success: true, data: { booking } });
+  });
+
+  router.get('/:bookingId/driver-location', async (request, response) => {
+    const auth = request.customerAuth;
+    if (!auth) throw new AppError(401, 'AUTHENTICATION_REQUIRED', 'Authentication is required.');
+    const bookingId = request.params.bookingId;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId)) {
+      throw new AppError(400, 'INVALID_REQUEST_ID', 'bookingId must be a valid identifier.');
+    }
+    const booking = await prisma.booking.findFirst({
+      where: {
+        id: bookingId,
+        customerId: auth.userId,
+        status: { in: ['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'TRIP_STARTED'] },
+      },
+      select: { driverId: true, status: true },
+    });
+    if (!booking || !booking.driverId) {
+      throw new AppError(404, 'ACTIVE_RIDE_LOCATION_NOT_FOUND', 'Live location is not available for this ride.');
+    }
+    const profile = await prisma.driverProfile.findUnique({
+      where: { userId: booking.driverId },
+      select: {
+        currentLatitude: true,
+        currentLongitude: true,
+        locationUpdatedAt: true,
+        locationAccuracy: true,
+        locationHeading: true,
+        locationSpeed: true,
+      },
+    });
+    if (
+      !profile ||
+      profile.currentLatitude === null ||
+      profile.currentLongitude === null ||
+      !profile.locationUpdatedAt
+    ) {
+      response.json({ success: true, data: { location: null, rideStatus: booking.status } });
+      return;
+    }
+    const updatedAt = profile.locationUpdatedAt;
+    const stale = Date.now() - updatedAt.getTime() > 30_000;
+    response.json({
+      success: true,
+      data: {
+        rideStatus: booking.status,
+        stale,
+        location: {
+          latitude: Number(profile.currentLatitude),
+          longitude: Number(profile.currentLongitude),
+          accuracy: profile.locationAccuracy === null ? null : Number(profile.locationAccuracy),
+          heading: profile.locationHeading === null ? null : Number(profile.locationHeading),
+          speed: profile.locationSpeed === null ? null : Number(profile.locationSpeed),
+          timestamp: updatedAt.toISOString(),
+        },
+      },
+    });
   });
 
   router.post('/:bookingId/cancel', async (request, response) => {

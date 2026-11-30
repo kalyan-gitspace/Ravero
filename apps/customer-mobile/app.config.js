@@ -3,7 +3,6 @@ module.exports = ({ config }) => ({
   name: 'RAVERO',
   plugins: [
     ...(config.plugins || []),
-    '@maplibre/maplibre-react-native',
     [
       'expo-build-properties',
       {
@@ -19,5 +18,11 @@ module.exports = ({ config }) => ({
   android: {
     ...config.android,
     package: 'com.ravero.customer',
+    config: {
+      ...config.android?.config,
+      googleMaps: {
+        apiKey: process.env.EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_KEY,
+      },
+    },
   },
 });

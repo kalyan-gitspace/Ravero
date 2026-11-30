@@ -7,6 +7,7 @@ export interface CustomerAuthUser {
   firstName: string | null;
   lastName: string | null;
   profileImageUrl: string | null;
+  gender: string | null;
 }
 
 export interface OtpChallengeRecord {
@@ -60,6 +61,7 @@ export interface CustomerProfileUpdate {
   lastName?: string | null;
   email?: string | null;
   profileImageUrl?: string | null;
+  gender?: string | null;
 }
 
 export type CustomerSessionResult =
@@ -104,6 +106,7 @@ export interface AuthRepository {
   getActiveSession(id: string, userId: string, now: Date): Promise<SessionRecord | null>;
   getCustomerProfile(userId: string): Promise<CustomerAuthUser | null>;
   updateCustomerProfile(userId: string, data: CustomerProfileUpdate): Promise<CustomerAuthUser | null>;
+  updateCustomerPhone(userId: string, newPhone: string): Promise<CustomerAuthUser | null>;
 }
 
 export interface DriverAuthRepository extends Pick<

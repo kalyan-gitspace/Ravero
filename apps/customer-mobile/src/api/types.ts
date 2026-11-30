@@ -4,6 +4,7 @@ export interface CustomerProfile {
   phone: string;
   email: string | null;
   profileImageUrl: string | null;
+  gender?: string | null;
   status: string;
   isPhoneVerified: boolean;
 }
@@ -68,6 +69,19 @@ export interface MapEta {
   durationSeconds: number;
   durationMinutes: number;
   etaTimestamp: string;
+}
+
+export interface DriverLiveLocation {
+  rideStatus: string;
+  stale: boolean;
+  location: {
+    latitude: number;
+    longitude: number;
+    accuracy: number | null;
+    heading: number | null;
+    speed: number | null;
+    timestamp: string;
+  } | null;
 }
 
 export interface SelectedLocation extends BookingLocation {

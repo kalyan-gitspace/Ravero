@@ -12,6 +12,11 @@ import { validateBody } from '../../middleware/validateRequest.js';
 const coordinatesSchema = z.object({
   latitude: z.number().finite().min(-90).max(90),
   longitude: z.number().finite().min(-180).max(180),
+  accuracy: z.number().finite().min(0).max(100000).optional(),
+  heading: z.number().finite().min(0).max(360).optional(),
+  speed: z.number().finite().min(0).max(500).optional(),
+  timestamp: z.string().datetime().optional(),
+  activeRideId: z.string().uuid().optional(),
 });
 
 const profileSchema = z

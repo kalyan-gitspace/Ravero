@@ -4,6 +4,8 @@ import {
   AppState,
   type AppStateStatus,
   KeyboardAvoidingView,
+  Linking,
+  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -239,7 +241,8 @@ export default function IndexScreen() {
   }, []);
 
   useEffect(() => {
-    if (!authenticated || !profile?.isAvailable || !appIsActive) return undefined;
+    const activeRide = rides.find((ride) => activeRideStatuses.has(ride.status));
+    if (!authenticated || (!profile?.isAvailable && !activeRide) || !appIsActive) return undefined;
     let cancelled = false;
     let subscription: Location.LocationSubscription | null = null;
 
@@ -256,6 +259,11 @@ export default function IndexScreen() {
           .updateLocation({
             latitude: location.coords.latitude,
             longitude: location.coords.longitude,
+            accuracy: location.coords.accuracy ?? undefined,
+            heading: location.coords.heading ?? undefined,
+            speed: location.coords.speed ?? undefined,
+            timestamp: new Date(location.timestamp).toISOString(),
+            activeRideId: activeRide?.id,
           })
           .then(() => {
             setLastLocationAt(new Date());
@@ -278,7 +286,7 @@ export default function IndexScreen() {
       cancelled = true;
       subscription?.remove();
     };
-  }, [appIsActive, authenticated, profile?.isAvailable]);
+  }, [appIsActive, authenticated, profile?.isAvailable, rides]);
 
   useEffect(() => {
     if (!authenticated || !profile?.isAvailable || !appIsActive) return undefined;
@@ -862,6 +870,41 @@ function RequestCard({
   );
 }
 
+async function openGoogleMapsNavigation(destination: {
+  label: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+}) {
+  if (
+    !Number.isFinite(destination.latitude) ||
+    !Number.isFinite(destination.longitude) ||
+    destination.latitude < -90 ||
+    destination.latitude > 90 ||
+    destination.longitude < -180 ||
+    destination.longitude > 180 ||
+    (destination.latitude === 0 && destination.longitude === 0)
+  ) {
+    Alert.alert('Navigation unavailable', 'This ride has invalid destination coordinates.');
+    return;
+  }
+  const coordinates = `${destination.latitude.toFixed(6)},${destination.longitude.toFixed(6)}`;
+  const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(coordinates)}&travelmode=driving&dir_action=navigate`;
+  try {
+    const supported = await Linking.canOpenURL(url);
+    if (supported) {
+      await Linking.openURL(url);
+      return;
+    }
+    await Linking.openURL(url);
+  } catch {
+    Alert.alert(
+      'Could not open navigation',
+      'Google Maps could not be opened. Check the app or try again.',
+    );
+  }
+}
+
 function RideCard({ ride }: { ride: DriverRide }) {
   return (
     <View style={styles.card}>
@@ -870,6 +913,25 @@ function RideCard({ ride }: { ride: DriverRide }) {
         <Text style={styles.smallStrong}>{money(ride.estimatedFare)}</Text>
       </View>
       <RideDetails ride={ride} />
+      {activeRideStatuses.has(ride.status) ? (
+        <View style={styles.buttonRow}>
+          <View style={styles.flex}>
+            <Button
+              title="Navigate to Pickup"
+              secondary={ride.status === 'TRIP_STARTED'}
+              onPress={() => void openGoogleMapsNavigation(ride.pickup)}
+            />
+          </View>
+          {['TRIP_STARTED', 'DRIVER_ARRIVED'].includes(ride.status) ? (
+            <View style={styles.flex}>
+              <Button
+                title="Navigate to Destination"
+                onPress={() => void openGoogleMapsNavigation(ride.dropoff)}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       <Text style={styles.smallMuted}>
         {ride.completedAt ? `Completed ${new Date(ride.completedAt).toLocaleString()}` : `Requested ${new Date(ride.createdAt).toLocaleString()}`}
       </Text>

@@ -6,11 +6,6 @@ const optionalSecretSchema = z.preprocess(
   z.string().min(32).optional(),
 );
 
-const providerUrlSchema = z.string().url().refine(
-  (value) => new URL(value).protocol === 'https:',
-  'Provider URLs must use HTTPS.',
-);
-
 const environmentSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -22,28 +17,14 @@ const environmentSchema = z.object({
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.string().optional(),
   ),
-  PHOTON_BASE_URL: providerUrlSchema.default('https://photon.komoot.io'),
-  OPENROUTESERVICE_BASE_URL: providerUrlSchema.default('https://api.heigit.org/openrouteservice'),
-  OPENROUTESERVICE_API_KEY: z.preprocess(
+  GOOGLE_PLACES_API_KEY: z.preprocess(
     (value) => (typeof value === 'string' ? value.trim() || undefined : value),
     z.string().optional(),
   ),
-  OPENROUTESERVICE_PROFILE: z.enum([
-    'driving-car',
-    'driving-hgv',
-    'cycling-regular',
-    'cycling-road',
-    'cycling-mountain',
-    'foot-walking',
-    'foot-hiking',
-  ]).default('driving-car'),
-  MAP_TILE_STYLE_URL: z.string().url().refine(
-    (value) => {
-      const url = new URL(value);
-      return url.protocol === 'https:' && !url.username && !url.password && !url.search;
-    },
-    'Map style URLs must use HTTPS and must not contain credentials or query parameters.',
-  ).default('https://tiles.openfreemap.org/styles/liberty'),
+  GOOGLE_ROUTES_API_KEY: z.preprocess(
+    (value) => (typeof value === 'string' ? value.trim() || undefined : value),
+    z.string().optional(),
+  ),
   MAPS_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(300),
   MAPS_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
 });
@@ -57,7 +38,7 @@ if (!parsedEnvironment.success) {
   throw new Error(`Invalid environment configuration: ${invalidVariables.join(', ')}`);
 }
 
-const { DATABASE_URL, OPENROUTESERVICE_API_KEY, ...applicationEnvironment } = parsedEnvironment.data;
+const { DATABASE_URL, ...applicationEnvironment } = parsedEnvironment.data;
 const { ACCESS_TOKEN_SECRET, OTP_HASH_SECRET, OTP_PROVIDER, ...publicEnvironment } =
   applicationEnvironment;
 
@@ -96,11 +77,8 @@ export const env = {
   OTP_HASH_SECRET: OTP_HASH_SECRET ?? randomBytes(32).toString('hex'),
   OTP_PROVIDER: OTP_PROVIDER ?? (publicEnvironment.NODE_ENV === 'production' ? 'sms' : 'development'),
   DATABASE_URL,
-  PHOTON_BASE_URL: publicEnvironment.PHOTON_BASE_URL,
-  OPENROUTESERVICE_BASE_URL: publicEnvironment.OPENROUTESERVICE_BASE_URL,
-  OPENROUTESERVICE_API_KEY,
-  OPENROUTESERVICE_PROFILE: publicEnvironment.OPENROUTESERVICE_PROFILE,
-  MAP_TILE_STYLE_URL: publicEnvironment.MAP_TILE_STYLE_URL,
+  GOOGLE_PLACES_API_KEY: parsedEnvironment.data.GOOGLE_PLACES_API_KEY,
+  GOOGLE_ROUTES_API_KEY: parsedEnvironment.data.GOOGLE_ROUTES_API_KEY,
   MAPS_CACHE_TTL_SECONDS: publicEnvironment.MAPS_CACHE_TTL_SECONDS,
   MAPS_REQUEST_TIMEOUT_MS: publicEnvironment.MAPS_REQUEST_TIMEOUT_MS,
   isDatabaseConfigured: Boolean(DATABASE_URL),

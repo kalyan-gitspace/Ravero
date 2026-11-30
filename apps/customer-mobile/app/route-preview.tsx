@@ -137,8 +137,8 @@ export default function RoutePreviewScreen() {
           </>
         ) : null}
         <Text style={styles.disclaimer}>
-          Routing uses the configured openrouteservice profile ({selectedRoute?.profile ?? 'driving-car'}).
-          It is not auto-rickshaw-specific and may not reflect vehicle restrictions or live traffic.
+          Routing uses Google Routes with live traffic-aware travel estimates where supported.
+          Fare calculations remain based on RAVERO&apos;s existing distance-based auto fare rules.
         </Text>
         {message && selectedRoute ? (
           <Text accessibilityRole="alert" style={styles.error}>{message}</Text>

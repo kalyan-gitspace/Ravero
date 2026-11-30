@@ -1,4 +1,5 @@
 import { Prisma, PrismaClient } from '@prisma/client';
+import { AppError } from '../errors/AppError.js';
 import type {
   AuthRepository,
   CustomerAuthUser,
@@ -28,6 +29,7 @@ function mapCustomerUser(user: UserWithProfile): CustomerAuthUser {
     firstName: user.customerProfile?.firstName ?? null,
     lastName: user.customerProfile?.lastName ?? null,
     profileImageUrl: user.customerProfile?.profileImageUrl ?? null,
+    gender: user.customerProfile?.gender ?? null,
   };
 }
 
@@ -595,10 +597,12 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
       if (data.firstName !== undefined) profileUpdate.firstName = data.firstName;
       if (data.lastName !== undefined) profileUpdate.lastName = data.lastName;
       if (data.profileImageUrl !== undefined) profileUpdate.profileImageUrl = data.profileImageUrl;
+      if (data.gender !== undefined) profileUpdate.gender = data.gender;
       const profileCreate = {
         firstName: data.firstName ?? null,
         lastName: data.lastName ?? null,
         profileImageUrl: data.profileImageUrl ?? null,
+        gender: data.gender ?? null,
       };
 
       await transaction.customerProfile.upsert({
@@ -619,6 +623,23 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
         include: { customerProfile: true },
       });
       return updatedUser ? mapCustomerUser(updatedUser) : null;
+    });
+  }
+
+  async updateCustomerPhone(userId: string, newPhone: string): Promise<CustomerAuthUser | null> {
+    return this.prisma.$transaction(async (transaction) => {
+      const existing = await transaction.user.findFirst({
+        where: { phone: newPhone, id: { not: userId } },
+      });
+      if (existing) {
+        throw new AppError(409, 'PHONE_ALREADY_IN_USE', 'That phone number is already registered.');
+      }
+      const updatedUser = await transaction.user.update({
+        where: { id: userId },
+        data: { phone: newPhone, isPhoneVerified: true },
+        include: { customerProfile: true },
+      });
+      return mapCustomerUser(updatedUser);
     });
   }
 }

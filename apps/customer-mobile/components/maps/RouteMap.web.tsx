@@ -1,12 +1,12 @@
+
 import { useEffect, useMemo, useState } from 'react';
-import { Map as MapLibreGLMap } from 'maplibre-gl';
 import { StyleSheet, Text, View } from 'react-native';
 import { colors } from '@ravero/design-tokens';
-import { configureWebMapLibreWorker } from './configureWebMapLibreWorker';
-import { customerApi } from '../../src/api/client';
 import type { MapRoute } from '../../src/api/types';
-
-const MAP_CONTAINER_ID = 'ravero-route-map';
+import {
+  loadGoogleMaps,
+  type GoogleMapsLibrary,
+} from '../../src/maps/googleMapsLoader.web';
 
 interface RouteMapProps {
   route: MapRoute;
@@ -16,6 +16,8 @@ interface RouteMapProps {
   destinationLabel: string;
 }
 
+const MAP_CONTAINER_ID = 'ravero-google-route-map';
+
 export function RouteMap({
   route,
   origin,
@@ -23,156 +25,136 @@ export function RouteMap({
   originLabel,
   destinationLabel,
 }: RouteMapProps) {
-  const [attribution, setAttribution] = useState('© OpenStreetMap contributors · OpenFreeMap');
-  const [mapReady, setMapReady] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const bounds = useMemo(() => {
-    const points = [
-      ...route.geometry.coordinates,
-      [origin.longitude, origin.latitude] as [number, number],
-      [destination.longitude, destination.latitude] as [number, number],
-    ];
-    const longitudes = points.map(([longitude]) => longitude);
-    const latitudes = points.map(([, latitude]) => latitude);
-    return [
-      Math.min(...longitudes),
-      Math.min(...latitudes),
-      Math.max(...longitudes),
-      Math.max(...latitudes),
-    ];
-  }, [destination.latitude, destination.longitude, origin.latitude, origin.longitude, route]);
+  const apiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_WEB_KEY;
+
+  const [message, setMessage] = useState<string | null>(() =>
+    apiKey
+      ? 'Loading Google Maps...'
+      : 'Google Maps web configuration is missing.',
+  );
+
+  const path = useMemo(
+    () =>
+      route.geometry.coordinates.map(([longitude, latitude]) => ({
+        lat: latitude,
+        lng: longitude,
+      })),
+    [route.geometry.coordinates],
+  );
 
   useEffect(() => {
-    let active = true;
-    let loaded = false;
-    let map: MapLibreGLMap | null = null;
-    let resizeObserver: ResizeObserver | null = null;
-    const timeout = setTimeout(() => {
-      if (active && !loaded) setMessage('OpenFreeMap did not finish loading the route map.');
-    }, 20_000);
-    void customerApi.getMapConfig()
-      .then((config) => {
-        if (!active) return;
-        setMapReady(false);
-        const container = document.getElementById(MAP_CONTAINER_ID);
-        if (!container) throw new Error('OpenFreeMap could not find its map container.');
-        setAttribution(config.attribution);
+    if (!apiKey) return;
 
-        configureWebMapLibreWorker();
-        map = new MapLibreGLMap({
-          container,
-          style: config.tileStyleUrl,
-          center: [config.defaultCenter.longitude, config.defaultCenter.latitude],
-          zoom: config.defaultZoom,
-          attributionControl: {},
-        });
-        if (typeof ResizeObserver !== 'undefined') {
-          resizeObserver = new ResizeObserver(() => map?.resize());
-          resizeObserver.observe(container);
+    let cancelled = false;
+    let polyline: InstanceType<GoogleMapsLibrary['Polyline']> | null = null;
+    let originMarker: InstanceType<GoogleMapsLibrary['Marker']> | null = null;
+    let destinationMarker: InstanceType<GoogleMapsLibrary['Marker']> | null =
+      null;
+
+    const renderMap = async () => {
+      try {
+        const library = await loadGoogleMaps(apiKey);
+
+        if (cancelled) return;
+
+        const container = document.getElementById(MAP_CONTAINER_ID);
+
+        if (!container) {
+          throw new Error('Google Maps container was not found.');
         }
-        map.once('load', () => {
-          loaded = true;
-          clearTimeout(timeout);
-          if (!active || !map) return;
-          map.addSource('ravero-route', {
-            type: 'geojson',
-            data: {
-              type: 'Feature',
-              geometry: route.geometry,
-              properties: {},
-            },
-          });
-          map.addLayer({
-            id: 'ravero-route-outline',
-            type: 'line',
-            source: 'ravero-route',
-            paint: { 'line-color': '#FFFFFF', 'line-width': 9, 'line-opacity': 0.95 },
-          });
-          map.addLayer({
-            id: 'ravero-route-line',
-            type: 'line',
-            source: 'ravero-route',
-            paint: { 'line-color': '#2563EB', 'line-width': 5, 'line-opacity': 1 },
-          });
-          map.addSource('ravero-route-endpoints', {
-            type: 'geojson',
-            data: {
-              type: 'FeatureCollection',
-              features: [
-                {
-                  type: 'Feature',
-                  geometry: { type: 'Point', coordinates: [origin.longitude, origin.latitude] },
-                  properties: { kind: 'pickup' },
-                },
-                {
-                  type: 'Feature',
-                  geometry: {
-                    type: 'Point',
-                    coordinates: [destination.longitude, destination.latitude],
-                  },
-                  properties: { kind: 'destination' },
-                },
-              ],
-            },
-          });
-          map.addLayer({
-            id: 'ravero-route-points',
-            type: 'circle',
-            source: 'ravero-route-endpoints',
-            paint: {
-              'circle-radius': 6,
-              'circle-color': [
-                'match',
-                ['get', 'kind'],
-                'pickup',
-                '#16A34A',
-                '#DC2626',
-              ],
-              'circle-stroke-color': '#FFFFFF',
-              'circle-stroke-width': 2,
-            },
-          });
-          map.fitBounds(
-            [[bounds[0], bounds[1]], [bounds[2], bounds[3]]],
-            { padding: 28, duration: 0 },
+
+        const map = new library.Map(container, {
+          center: {
+            lat: origin.latitude,
+            lng: origin.longitude,
+          },
+          zoom: 13,
+          mapTypeControl: false,
+          streetViewControl: false,
+          fullscreenControl: false,
+        });
+
+        polyline = new library.Polyline({
+          map,
+          path,
+          strokeColor: '#000000',
+          strokeOpacity: 0.85,
+          strokeWeight: 5,
+        });
+
+        originMarker = new library.Marker({
+          map,
+          position: {
+            lat: origin.latitude,
+            lng: origin.longitude,
+          },
+          title: `Pickup · ${originLabel}`,
+        });
+
+        destinationMarker = new library.Marker({
+          map,
+          position: {
+            lat: destination.latitude,
+            lng: destination.longitude,
+          },
+          title: `Destination · ${destinationLabel}`,
+        });
+
+        const bounds = new library.LatLngBounds();
+
+        bounds.extend({
+          lat: origin.latitude,
+          lng: origin.longitude,
+        });
+
+        bounds.extend({
+          lat: destination.latitude,
+          lng: destination.longitude,
+        });
+
+        path.forEach((point) => bounds.extend(point));
+
+        map.fitBounds(bounds);
+
+        if (!cancelled) setMessage(null);
+      } catch (error) {
+        console.error(
+          '[RAVERO] Google route map initialization failed:',
+          error,
+        );
+
+        if (!cancelled) {
+          setMessage(
+            error instanceof Error
+              ? error.message
+              : 'Google Maps could not initialize.',
           );
-          setMapReady(true);
-        });
-        map.on('error', (event) => {
-          if (active && !loaded) setMessage(event.error.message);
-        });
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setMessage(error instanceof Error ? error.message : 'Map configuration is unavailable.');
         }
-      });
+      }
+    };
+
+    void renderMap();
 
     return () => {
-      active = false;
-      clearTimeout(timeout);
-      resizeObserver?.disconnect();
-      map?.remove();
+      cancelled = true;
+      polyline?.setMap(null);
+      originMarker?.setMap(null);
+      destinationMarker?.setMap(null);
     };
-  }, [bounds, destination.latitude, destination.longitude, origin.latitude, origin.longitude, route]);
+  }, [apiKey, origin, destination, originLabel, destinationLabel, path]);
 
   return (
     <View style={styles.container}>
-      <View nativeID={MAP_CONTAINER_ID} style={StyleSheet.absoluteFill} />
-      {!mapReady ? (
-        <View pointerEvents="none" style={styles.unavailable}>
-          <Text style={styles.unavailableText}>{message ?? 'Loading route map…'}</Text>
+      <View
+        nativeID={MAP_CONTAINER_ID}
+        style={StyleSheet.absoluteFill}
+      />
+
+      {message ? (
+        <View style={styles.message}>
+          <Text style={styles.messageText}>{message}</Text>
         </View>
       ) : null}
-      <View pointerEvents="none" style={styles.locationLabels}>
-        <Text numberOfLines={1} style={styles.locationLabel}>
-          Pickup · {originLabel}
-        </Text>
-        <Text numberOfLines={1} style={styles.locationLabel}>
-          Destination · {destinationLabel}
-        </Text>
-      </View>
-      <Text style={styles.attribution}>{attribution}</Text>
     </View>
   );
 }
@@ -184,45 +166,14 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: colors.greyLight,
   },
-  unavailable: {
-    flex: 1,
+  message: {
+    position: 'absolute',
+    inset: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 20,
   },
-  unavailableText: {
+  messageText: {
     color: colors.textSecondary,
-    textAlign: 'center',
     fontSize: 13,
-  },
-  locationLabels: {
-    position: 'absolute',
-    top: 8,
-    left: 8,
-    right: 8,
-    gap: 5,
-  },
-  locationLabel: {
-    alignSelf: 'flex-start',
-    maxWidth: '100%',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 12,
-    overflow: 'hidden',
-    backgroundColor: 'rgba(255,255,255,0.94)',
-    color: colors.black,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  attribution: {
-    position: 'absolute',
-    right: 4,
-    bottom: 3,
-    paddingHorizontal: 3,
-    borderRadius: 3,
-    overflow: 'hidden',
-    backgroundColor: 'rgba(255,255,255,0.88)',
-    color: colors.textSecondary,
-    fontSize: 9,
   },
 });

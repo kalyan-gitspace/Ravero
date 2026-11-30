@@ -62,8 +62,8 @@ export interface DriverRideRequest {
 export interface DriverRide {
   id: string;
   status: string;
-  pickup: { label: string; address: string };
-  dropoff: { label: string; address: string };
+  pickup: { label: string; address: string; latitude: number; longitude: number };
+  dropoff: { label: string; address: string; latitude: number; longitude: number };
   distanceKm: number;
   estimatedDurationMinutes: number;
   estimatedFare: number;

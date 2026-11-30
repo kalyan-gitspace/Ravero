@@ -51,6 +51,11 @@ export interface DriverProfileUpdate {
 export interface DriverCoordinates {
   latitude: number;
   longitude: number;
+  accuracy?: number;
+  heading?: number;
+  speed?: number;
+  timestamp?: string;
+  activeRideId?: string;
 }
 
 export interface DriverRideRequest {
@@ -70,8 +75,8 @@ export interface DriverRideRequest {
 export interface DriverRideRecord {
   id: string;
   status: string;
-  pickup: { label: string; address: string };
-  dropoff: { label: string; address: string };
+  pickup: { label: string; address: string; latitude: number; longitude: number };
+  dropoff: { label: string; address: string; latitude: number; longitude: number };
   distanceKm: number;
   estimatedDurationMinutes: number;
   estimatedFare: number;

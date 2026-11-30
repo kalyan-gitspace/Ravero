@@ -91,8 +91,8 @@ function parseRouteParams(
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { stops: stopsParam, scheduledAt: scheduledAtParam } =
-    useLocalSearchParams<{ stops?: string; scheduledAt?: string }>();
+  const { stops: stopsParam, scheduledAt: scheduledAtParam, category: categoryParam } =
+    useLocalSearchParams<{ stops?: string; scheduledAt?: string; category?: string }>();
   const { pickup, drop, selectLocation, swapLocations } = useLocationSelection();
   const routeParams = useMemo(
     () => parseRouteParams(stopsParam, scheduledAtParam),
@@ -152,6 +152,27 @@ export default function HomeScreen() {
       subscription.remove();
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof categoryParam === 'string' && categoryParam) {
+      const allowedCategories: RideCategory[] = [
+        'Auto',
+        'Cab',
+        'Rentals',
+        'Package',
+        'Schedule',
+        'Transport',
+        'Machinery',
+        'Outstation',
+        'Two-wheeler',
+      ];
+      if (allowedCategories.includes(categoryParam as RideCategory)) {
+        void Promise.resolve().then(() => {
+          setSelectedCategory(categoryParam as RideCategory);
+        });
+      }
+    }
+  }, [categoryParam]);
 
   useEffect(() => {
     let active = true;
