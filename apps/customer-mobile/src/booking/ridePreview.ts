@@ -1,10 +1,84 @@
 import type {
   BookingEstimate,
+  BookingLocation,
   BookingRequest,
   MapRoute,
+  SelectedLocation,
 } from '../api/types';
+import type { RideServiceTypeCode } from './rideSelection';
 
 type Coordinates = { latitude: number; longitude: number };
+export type { RideCategory } from './rideSelection';
+
+export function isSupportedRideCategory(code: RideServiceTypeCode): boolean {
+  return code === 'AUTO' ||
+    code === 'CAB_ECO_NON_AC' ||
+    code === 'CAB_ECO_AC' ||
+    code === 'CAB_PREMIUM_NON_AC' ||
+    code === 'CAB_PREMIUM_AC' ||
+    code === 'CAB_XL_NON_AC' ||
+    code === 'CAB_XL_AC';
+}
+
+export function selectShortestValidRoute(routes: MapRoute[]): MapRoute | null {
+  const validRoutes = routes.filter((route) => {
+    if (
+      !route ||
+      typeof route.fareRouteToken !== 'string' ||
+      !route.fareRouteToken.trim() ||
+      !Number.isFinite(route.distanceMeters) ||
+      route.distanceMeters <= 0 ||
+      !Number.isFinite(route.durationSeconds) ||
+      route.durationSeconds <= 0 ||
+      !Array.isArray(route.geometry?.coordinates) ||
+      route.geometry.coordinates.length < 2
+    ) {
+      return false;
+    }
+    return route.geometry.coordinates.every(
+      (coordinate) =>
+        Array.isArray(coordinate) &&
+        coordinate.length === 2 &&
+        Number.isFinite(coordinate[0]) &&
+        coordinate[0] >= -180 &&
+        coordinate[0] <= 180 &&
+        Number.isFinite(coordinate[1]) &&
+        coordinate[1] >= -90 &&
+        coordinate[1] <= 90,
+    );
+  });
+  return validRoutes.sort(
+    (first, second) =>
+      first.distanceMeters - second.distanceMeters ||
+      first.durationSeconds - second.durationSeconds,
+  )[0] ?? null;
+}
+
+export function createRideBookingRequest(
+  serviceTypeCode: RideServiceTypeCode,
+  pickup: SelectedLocation,
+  drop: SelectedLocation,
+  stops: BookingLocation[],
+  scheduledAt?: string,
+): BookingRequest | null {
+  if (!isSupportedRideCategory(serviceTypeCode)) return null;
+
+  const toBookingLocation = (location: SelectedLocation): BookingLocation => ({
+    label: location.label,
+    address: location.address,
+    latitude: location.latitude,
+    longitude: location.longitude,
+    ...(location.placeId ? { placeId: location.placeId } : {}),
+  });
+
+  return {
+    serviceTypeCode,
+    pickup: toBookingLocation(pickup),
+    dropoff: toBookingLocation(drop),
+    stops,
+    ...(scheduledAt ? { scheduledAt } : {}),
+  };
+}
 
 export interface RidePreviewApi {
   computeRoute(origin: Coordinates, destination: Coordinates): Promise<MapRoute[]>;
@@ -74,9 +148,18 @@ export async function loadRidePreview(
     };
   }
 
-  onRoute?.(routes);
+  const shortestRoute = selectShortestValidRoute(routes);
+  if (!shortestRoute) {
+    return {
+      ok: false,
+      step: 'route',
+      error: new Error('No valid road route was found for these locations.'),
+    };
+  }
+
+  onRoute?.([shortestRoute]);
   try {
-    const fareRouteToken = routes[0].fareRouteToken;
+    const fareRouteToken = shortestRoute.fareRouteToken;
     if (!fareRouteToken) {
       return {
         ok: false,
@@ -84,8 +167,8 @@ export async function loadRidePreview(
         error: new Error('The selected ORS route is missing its fare quote.'),
       };
     }
-    const estimate = await estimateSelectedRoute(api, request, routes[0]);
-    return { ok: true, routes, estimate, fareRouteToken };
+    const estimate = await estimateSelectedRoute(api, request, shortestRoute);
+    return { ok: true, routes: [shortestRoute], estimate, fareRouteToken };
   } catch (error) {
     return { ok: false, step: 'fare', error };
   }

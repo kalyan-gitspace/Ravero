@@ -85,6 +85,26 @@ export interface DriverRideRecord {
   completedAt: Date | null;
 }
 
+export interface DriverFareActivationRecord {
+  bookingId: string;
+  nonAcServiceTypeCode: string;
+  acServiceTypeCode: string;
+  activationDistanceMeters: number;
+  totalDistanceMeters: number;
+  remainingDistanceMeters: number;
+  originalFareAmount: number;
+  fareBeforeActivationAmount: number;
+  acRemainingFareAmount: number;
+  finalFareAmount: number;
+  fareBreakdown: {
+    label: string;
+    distanceKm: number;
+    ratePerKm: number | null;
+    amount: number;
+  }[];
+  createdAt: Date;
+}
+
 export interface DriverEarnings {
   completedRideCount: number;
   todayRideCount: number;
@@ -133,6 +153,12 @@ export interface DriverRepository {
     allowedFrom: string[],
     now: Date,
   ): Promise<DriverRideRecord>;
+  activateAirConditioning(
+    userId: string,
+    bookingId: string,
+    distanceTravelledMeters: number,
+    now: Date,
+  ): Promise<DriverFareActivationRecord>;
   listRides(userId: string): Promise<DriverRideRecord[]>;
   getEarnings(userId: string, now: Date): Promise<DriverEarnings>;
   getNotifications(userId: string): Promise<DriverNotification[]>;

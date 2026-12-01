@@ -3,9 +3,9 @@ import { CalendarDays, CircleUserRound, House, LayoutGrid } from 'lucide-react-n
 import { usePathname, useRouter } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BlurView } from 'expo-blur';
 import { colors, spacing } from '@ravero/design-tokens';
 import { Icon } from './Icon';
+import { LiquidGlassLayer } from './LiquidGlassLayer';
 
 interface BottomTabBarProps {
   blurTarget: RefObject<ComponentRef<typeof View> | null>;
@@ -30,15 +30,7 @@ export function BottomTabBar({ blurTarget }: BottomTabBarProps) {
       style={[styles.positioner, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}
     >
       <View style={styles.container}>
-        <BlurView
-          blurMethod="dimezisBlurViewSdk31Plus"
-          blurTarget={blurTarget}
-          intensity={20}
-          nativeID="customer-tab-bar-glass"
-          pointerEvents="none"
-          style={StyleSheet.absoluteFill}
-          tint="default"
-        />
+        <LiquidGlassLayer blurTarget={blurTarget} nativeID="customer-tab-bar-glass" />
         <View style={styles.tabs}>
           {tabs.map((tab) => {
             const selected =

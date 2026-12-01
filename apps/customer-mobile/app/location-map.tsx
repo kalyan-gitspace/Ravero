@@ -7,9 +7,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../components/Icon';
 import { useLocationSelection } from '../components/location/LocationSelectionContext';
+import { useBookingSelection } from '../components/booking/BookingSelectionContext';
 import { customerApi } from '../src/api/client';
 import type { LocationTarget } from '../src/location/types';
 import { saveRecentLocation } from '../src/location/recentLocations';
+import { RIDE_CATEGORIES } from '../src/booking/rideSelection';
 
 const INITIAL_REGION: Region = {
   latitude: 17.385,
@@ -20,9 +22,16 @@ const INITIAL_REGION: Region = {
 
 export default function LocationMapScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ target?: string }>();
+  const params = useLocalSearchParams<{
+    target?: string;
+    category?: string;
+    returnTo?: string;
+    stops?: string;
+    scheduledAt?: string;
+  }>();
   const target: LocationTarget = params.target === 'drop' ? 'drop' : 'pickup';
-  const { selectLocation } = useLocationSelection();
+  const { pickup, drop, selectLocation } = useLocationSelection();
+  const { selectedCategory, selectCategory } = useBookingSelection();
   const [center, setCenter] = useState({ latitude: INITIAL_REGION.latitude, longitude: INITIAL_REGION.longitude });
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -38,7 +47,28 @@ export default function LocationMapScreen() {
         console.error('Could not save the selected map location.', error);
       }
       selectLocation(target, location);
-      router.dismiss(2);
+      const selectedCategoryParam = typeof params.category === 'string'
+        ? RIDE_CATEGORIES.find((category) => category === params.category)
+        : undefined;
+      if (selectedCategoryParam) selectCategory(selectedCategoryParam);
+      const otherLocation = target === 'pickup' ? drop : pickup;
+      const hasBothLocations = Boolean(
+        otherLocation &&
+          Number.isFinite(otherLocation.latitude) &&
+          Number.isFinite(otherLocation.longitude),
+      );
+      if (params.returnTo === 'ride-selection' || !hasBothLocations) {
+        router.dismiss(2);
+      } else {
+        router.dismissTo({
+          pathname: '/route-preview',
+          params: {
+            category: selectedCategoryParam ?? selectedCategory,
+            ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
+            ...(typeof params.scheduledAt === 'string' ? { scheduledAt: params.scheduledAt } : {}),
+          },
+        });
+      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not verify the selected map location.');
     } finally {

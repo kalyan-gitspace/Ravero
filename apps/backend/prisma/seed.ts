@@ -78,12 +78,18 @@ async function main() {
 
   for (const serviceType of [
     { code: 'AUTO', name: 'Auto', description: 'Auto ride request' },
-    { code: 'CAB', name: 'Cab', description: 'Cab ride request' },
-    {
-      code: 'TWO_WHEELER',
-      name: 'Two-wheeler',
-      description: 'Two-wheeler ride request',
-    },
+    { code: 'CAB_ECO_NON_AC', name: 'Ravero-Eco Non AC', description: 'Cab Tariff V3.0' },
+    { code: 'CAB_ECO_AC', name: 'Ravero-Eco AC', description: 'Cab Tariff V3.0' },
+    { code: 'CAB_PREMIUM_NON_AC', name: 'Premium Non AC', description: 'Cab Tariff V3.0' },
+    { code: 'CAB_PREMIUM_AC', name: 'Premium AC', description: 'Cab Tariff V3.0' },
+    { code: 'CAB_XL_NON_AC', name: 'Ravero-XL Non AC', description: 'Cab Tariff V3.0' },
+    { code: 'CAB_XL_AC', name: 'Ravero-XL AC', description: 'Cab Tariff V3.0' },
+    { code: 'RENTALS', name: 'Rentals', description: 'Rental service request' },
+    { code: 'PACKAGE', name: 'Package', description: 'Package delivery request' },
+    { code: 'SCHEDULE', name: 'Schedule', description: 'Scheduled ride request' },
+    { code: 'TRANSPORT', name: 'Transport', description: 'Transport service request' },
+    { code: 'MACHINERY', name: 'Machinery', description: 'Machinery service request' },
+    { code: 'OUTSTATION', name: 'Outstation', description: 'Outstation ride request' },
   ]) {
     await prisma.serviceType.upsert({
       where: { code: serviceType.code },
@@ -99,6 +105,20 @@ async function main() {
       },
     });
   }
+
+  await prisma.serviceType.updateMany({
+    where: {
+      code: {
+        in: [
+          'CAB',
+          'CAB_GO_NON_AC',
+          'CAB_GO_AC',
+          'TWO_WHEELER',
+        ],
+      },
+    },
+    data: { active: false },
+  });
 
   const existingServiceArea = await prisma.serviceArea.findFirst({
     where: { name: 'Hyderabad Central' },

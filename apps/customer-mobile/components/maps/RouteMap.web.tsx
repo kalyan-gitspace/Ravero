@@ -50,6 +50,7 @@ export function RouteMap({
     let originMarker: InstanceType<GoogleMapsLibrary['Marker']> | null = null;
     let destinationMarker: InstanceType<GoogleMapsLibrary['Marker']> | null =
       null;
+    let resizeObserver: ResizeObserver | null = null;
 
     const renderMap = async () => {
       try {
@@ -69,9 +70,15 @@ export function RouteMap({
             lng: origin.longitude,
           },
           zoom: 13,
+          zoomControl: false,
           mapTypeControl: false,
+          scaleControl: false,
           streetViewControl: false,
           fullscreenControl: false,
+          rotateControl: false,
+          panControl: false,
+          clickableIcons: false,
+          keyboardShortcuts: false,
         });
 
         polyline = new library.Polyline({
@@ -114,7 +121,12 @@ export function RouteMap({
 
         path.forEach((point) => bounds.extend(point));
 
-        map.fitBounds(bounds);
+        const fitRoute = () => map.fitBounds(bounds, { top: 120, right: 40, bottom: 28, left: 40 });
+        fitRoute();
+        if (typeof ResizeObserver !== 'undefined') {
+          resizeObserver = new ResizeObserver(fitRoute);
+          resizeObserver.observe(container);
+        }
 
         if (!cancelled) setMessage(null);
       } catch (error) {
@@ -137,6 +149,7 @@ export function RouteMap({
 
     return () => {
       cancelled = true;
+      resizeObserver?.disconnect();
       polyline?.setMap(null);
       originMarker?.setMap(null);
       destinationMarker?.setMap(null);

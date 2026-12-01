@@ -1,8 +1,11 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { AppError } from '../errors/AppError.js';
+import { calculateCabFareAfterAcActivation, isCabNonAcTariffCode } from '../booking/fare.js';
 import { prisma } from '../db/client.js';
 import type {
   DriverCoordinates,
+  DriverFareActivationRecord,
   DriverDocumentSummary,
   DriverEarnings,
   DriverNotification,
@@ -142,7 +145,7 @@ function mapRide(booking: DriverBookingWithRelations): DriverRideRecord {
     },
     distanceKm: Number(booking.fareEstimate.distanceMeters) / 1000,
     estimatedDurationMinutes: booking.fareEstimate.estimatedDurationSeconds / 60,
-    estimatedFare: Number(booking.fareEstimate.totalAmount),
+    estimatedFare: Number(booking.paymentRecords[0]?.amount ?? booking.fareEstimate.totalAmount),
     paymentStatus: booking.paymentRecords[0]?.status ?? 'UNKNOWN',
     createdAt: booking.createdAt,
     completedAt: booking.completedAt,
@@ -763,6 +766,121 @@ export class PrismaDriverRepository implements DriverRepository {
     });
   }
 
+  async activateAirConditioning(
+    userId: string,
+    bookingId: string,
+    distanceTravelledMeters: number,
+    now: Date,
+  ): Promise<DriverFareActivationRecord> {
+    return this.database.$transaction(async (transaction) => {
+      await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 1))`;
+      const booking = await transaction.booking.findFirst({
+        where: { id: bookingId, driverId: userId },
+        include: {
+          fareEstimate: true,
+          serviceType: true,
+        },
+      });
+      if (!booking) {
+        throw new AppError(404, 'DRIVER_RIDE_NOT_FOUND', 'Ride was not found for this driver.');
+      }
+      if (booking.status !== 'TRIP_STARTED') {
+        throw new AppError(409, 'AC_ACTIVATION_RIDE_NOT_IN_PROGRESS', 'AC can only be activated during an active ride.');
+      }
+      const existingActivations = await transaction.$queryRaw<{ id: string }[]>`
+        SELECT "id"
+        FROM "booking_fare_activations"
+        WHERE "bookingId" = ${bookingId}
+        LIMIT 1
+      `;
+      if (existingActivations.length > 0) {
+        throw new AppError(409, 'AC_ALREADY_ACTIVATED', 'AC has already been activated for this ride.');
+      }
+      if (!isCabNonAcTariffCode(booking.serviceType.code)) {
+        throw new AppError(409, 'AC_TARIFF_NOT_APPLICABLE', 'This ride does not use a supported non-AC Cab tariff.');
+      }
+      if (!booking.fareEstimate) {
+        throw new Error('Active Cab booking is missing its original fare estimate.');
+      }
+
+      const adjustment = calculateCabFareAfterAcActivation(
+        Number(booking.fareEstimate.distanceMeters),
+        distanceTravelledMeters,
+        booking.serviceType.code,
+      );
+      const payment = await transaction.paymentRecord.updateMany({
+        where: { bookingId, paymentMode: 'CASH', status: 'PENDING' },
+        data: { amount: adjustment.finalFareAmount },
+      });
+      if (payment.count !== 1) {
+        throw new AppError(409, 'AC_FARE_UPDATE_UNAVAILABLE', 'The ride fare cannot be updated in its current payment state.');
+      }
+
+      const activationId = randomUUID();
+      const savedActivations = await transaction.$queryRaw<{ id: string; createdAt: Date }[]>`
+        INSERT INTO "booking_fare_activations" (
+          "id",
+          "bookingId",
+          "driverId",
+          "nonAcServiceTypeCode",
+          "acServiceTypeCode",
+          "activationDistanceMeters",
+          "totalDistanceMeters",
+          "remainingDistanceMeters",
+          "originalFareAmount",
+          "fareBeforeActivationAmount",
+          "acRemainingFareAmount",
+          "finalFareAmount",
+          "fareBreakdown",
+          "createdAt"
+        ) VALUES (
+          ${activationId},
+          ${bookingId},
+          ${userId},
+          ${adjustment.nonAcTariffCode},
+          ${adjustment.acTariffCode},
+          ${adjustment.activationDistanceMeters},
+          ${adjustment.totalDistanceMeters},
+          ${adjustment.remainingDistanceMeters},
+          ${adjustment.originalFareAmount},
+          ${adjustment.fareBeforeActivationAmount},
+          ${adjustment.acRemainingFareAmount},
+          ${adjustment.finalFareAmount},
+          ${JSON.stringify(adjustment.distanceBreakdown)}::jsonb,
+          ${now}
+        )
+        RETURNING "id", "createdAt"
+      `;
+      const activation = savedActivations[0];
+      if (!activation) throw new Error('AC fare activation was not saved.');
+
+      await transaction.notification.create({
+        data: {
+          userId: booking.customerId,
+          title: 'Cab fare updated',
+          body: 'AC was activated during your ride. The AC tariff applies only to the remaining distance.',
+          type: 'BOOKING',
+          metadata: { bookingId, fareActivationId: activation.id },
+        },
+      });
+
+      return {
+        bookingId,
+        nonAcServiceTypeCode: adjustment.nonAcTariffCode,
+        acServiceTypeCode: adjustment.acTariffCode,
+        activationDistanceMeters: adjustment.activationDistanceMeters,
+        totalDistanceMeters: adjustment.totalDistanceMeters,
+        remainingDistanceMeters: adjustment.remainingDistanceMeters,
+        originalFareAmount: adjustment.originalFareAmount,
+        fareBeforeActivationAmount: adjustment.fareBeforeActivationAmount,
+        acRemainingFareAmount: adjustment.acRemainingFareAmount,
+        finalFareAmount: adjustment.finalFareAmount,
+        fareBreakdown: adjustment.distanceBreakdown,
+        createdAt: activation.createdAt,
+      };
+    });
+  }
+
   async listRides(userId: string): Promise<DriverRideRecord[]> {
     const bookings = await this.database.booking.findMany({
       where: { driverId: userId },
@@ -796,7 +914,8 @@ export class PrismaDriverRepository implements DriverRepository {
         (booking) => booking.completedAt !== null && booking.completedAt >= dayStartsAt,
       ).length,
       totalEarnings: completed.reduce(
-        (sum, booking) => sum + Number(booking.fareEstimate!.totalAmount),
+        (sum, booking) =>
+          sum + booking.paymentRecords.reduce((amount, payment) => amount + Number(payment.amount), 0),
         0,
       ),
       cashCollected: completed.reduce(

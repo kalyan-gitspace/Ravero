@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AppError as createAppError } from '../errors/AppError.js';
-import { calculateAutoFare } from './fare.js';
+import { calculateAutoFare, calculateCabFare, isCabTariffCode } from './fare.js';
 import { verifyFareRouteToken } from './routeQuote.js';
 import type {
   BookingRecord,
@@ -82,15 +82,15 @@ export class CustomerBookingService {
   }
 
   private createEstimate(customerId: string, input: CreateBookingInput): FareEstimate {
-    if (input.serviceTypeCode !== 'AUTO') {
-      throw new createAppError(400, 'SERVICE_TYPE_UNAVAILABLE', 'Only Auto rides have an approved fare model.');
-    }
     if (input.stops.length > 0) {
       throw new createAppError(
         400,
         'FARE_ROUTE_STOPS_UNSUPPORTED',
-        'Auto fare estimates currently require a direct pickup-to-destination route.',
+        'Fare estimates currently require a direct pickup-to-destination route.',
       );
+    }
+    if (input.serviceTypeCode !== 'AUTO' && !isCabTariffCode(input.serviceTypeCode)) {
+      throw new createAppError(400, 'SERVICE_TYPE_UNAVAILABLE', 'Tariff setup is pending for this ride category.');
     }
 
     const now = this.options.now?.() ?? new Date();
@@ -110,7 +110,9 @@ export class CustomerBookingService {
       this.options.routeQuoteSecret,
       now.getTime(),
     );
-    const fare = calculateAutoFare(quote.distanceMeters);
+    const fare = input.serviceTypeCode === 'AUTO'
+      ? calculateAutoFare(quote.distanceMeters)
+      : calculateCabFare(quote.distanceMeters, input.serviceTypeCode);
     return {
       currency: 'INR',
       ...fare,

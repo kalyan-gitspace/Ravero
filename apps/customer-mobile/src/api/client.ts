@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import { refreshTokenStorage } from './tokenStorage';
 import { apiConfig } from '../config/api';
+import { createMapRouteRequest } from '../maps/routeRequest';
 import type {
   ApiEnvelope,
   ApiErrorEnvelope,
@@ -194,7 +195,7 @@ class CustomerApiClient {
       routes: MapRoute[];
     }>('/api/v1/maps/route', {
       method: 'POST',
-      body: JSON.stringify({ origin, destination }),
+      body: JSON.stringify(createMapRouteRequest(origin, destination)),
     });
     return result.routes;
   }

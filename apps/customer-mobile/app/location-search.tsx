@@ -20,10 +20,24 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../components/Icon';
 import { useLocationSelection } from '../components/location/LocationSelectionContext';
+import { useBookingSelection } from '../components/booking/BookingSelectionContext';
 import { customerApi } from '../src/api/client';
 import type { LocationSuggestion, SelectedLocation } from '../src/api/types';
 import type { LocationTarget, RecentLocationReference } from '../src/location/types';
 import { getRecentLocations, saveRecentLocation } from '../src/location/recentLocations';
+import { RIDE_CATEGORIES } from '../src/booking/rideSelection';
+
+function hasValidCoordinates(location: SelectedLocation | null): location is SelectedLocation {
+  return Boolean(
+    location &&
+      Number.isFinite(location.latitude) &&
+      location.latitude >= -90 &&
+      location.latitude <= 90 &&
+      Number.isFinite(location.longitude) &&
+      location.longitude >= -180 &&
+      location.longitude <= 180,
+  );
+}
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
@@ -34,9 +48,14 @@ export default function LocationSearchScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
     target?: string;
+    category?: string;
+    stops?: string;
+    scheduledAt?: string;
+    returnTo?: string;
   }>();
   const target: LocationTarget = params.target === 'drop' ? 'drop' : 'pickup';
   const { pickup, drop, selectLocation } = useLocationSelection();
+  const { selectedCategory, selectCategory } = useBookingSelection();
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const requestId = useRef(0);
   const [query, setQuery] = useState('');
@@ -106,12 +125,41 @@ export default function LocationSearchScreen() {
       }
 
       selectLocation(target, location);
-      router.back();
+      const selectedCategoryParam = typeof params.category === 'string'
+        ? RIDE_CATEGORIES.find((category) => category === params.category)
+        : undefined;
+      if (selectedCategoryParam) selectCategory(selectedCategoryParam);
+      const otherLocation = target === 'pickup' ? drop : pickup;
+      const bothLocationsValid = hasValidCoordinates(location) && hasValidCoordinates(otherLocation);
+      if (params.returnTo === 'ride-selection' || !bothLocationsValid) {
+        router.back();
+      } else {
+        router.replace({
+          pathname: '/route-preview',
+          params: {
+            category: selectedCategoryParam ?? selectedCategory,
+            ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
+            ...(typeof params.scheduledAt === 'string' ? { scheduledAt: params.scheduledAt } : {}),
+          },
+        });
+      }
       if (saveFailed) {
         Alert.alert('Location selected', 'This location could not be saved to recent places.');
       }
     },
-    [router, selectLocation, target],
+    [
+      drop,
+      params.category,
+      params.returnTo,
+      params.scheduledAt,
+      params.stops,
+      pickup,
+      router,
+      selectCategory,
+      selectLocation,
+      selectedCategory,
+      target,
+    ],
   );
 
   const selectRecentLocation = async (location: RecentLocationReference) => {
@@ -367,7 +415,16 @@ export default function LocationSearchScreen() {
             accessibilityRole="button"
             onPress={() => {
               Keyboard.dismiss();
-              router.push({ pathname: '/location-map', params: { target } });
+              router.push({
+                pathname: '/location-map',
+                params: {
+                  target,
+                  category: selectedCategory,
+                  ...(params.returnTo === 'ride-selection' ? { returnTo: 'ride-selection' } : {}),
+                  ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
+                  ...(typeof params.scheduledAt === 'string' ? { scheduledAt: params.scheduledAt } : {}),
+                },
+              });
             }}
             style={({ pressed }) => [styles.utilityRow, pressed && styles.pressed]}
           >

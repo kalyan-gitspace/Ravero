@@ -10,21 +10,10 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
 import { colors } from '@ravero/design-tokens';
-
-export type RideCategory =
-  | 'Auto'
-  | 'Cab'
-  | 'Rentals'
-  | 'Package'
-  | 'Schedule'
-  | 'Transport'
-  | 'Machinery'
-  | 'Outstation'
-  | 'Two-wheeler';
-
-type CategoryName = Exclude<RideCategory, 'Two-wheeler'>;
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RideCategory } from '../../src/booking/rideSelection';
+export type { RideCategory } from '../../src/booking/rideSelection';
 
 export const CATEGORY_ICON_STYLE = {
   frameSize: 72,
@@ -37,11 +26,11 @@ export const CATEGORY_ICON_STYLE = {
 };
 
 const categories: {
-  name: CategoryName;
-  image: ImageSourcePropType;
-  imageScale: number;
-  imageOffsetX: number;
-  imageOffsetY: number;
+  name: RideCategory;
+  image?: ImageSourcePropType;
+  imageScale?: number;
+  imageOffsetX?: number;
+  imageOffsetY?: number;
 }[] = [
   {
     name: 'Auto',
@@ -111,7 +100,7 @@ export function ServiceCategoryGrid({
   onSelect,
 }: ServiceCategoryGridProps) {
   const [layouts] = useState(
-    () => new Map<CategoryName, { x: number; y: number; width: number; height: number }>(),
+    () => new Map<RideCategory, { x: number; y: number; width: number; height: number }>(),
   );
 
   const [position] = useState(() => new Animated.ValueXY({ x: 0, y: 0 }));
@@ -141,7 +130,7 @@ export function ServiceCategoryGrid({
   );
 
   const positionCategory = useCallback(
-    (name: CategoryName, event: LayoutChangeEvent) => {
+    (name: RideCategory, event: LayoutChangeEvent) => {
       const { x, y, width, height } = event.nativeEvent.layout;
 
       layouts.set(name, { x, y, width, height });
@@ -158,7 +147,7 @@ export function ServiceCategoryGrid({
   );
 
   const moveIndicatorTo = useCallback(
-    (name: CategoryName) => {
+    (name: RideCategory) => {
       const target = layouts.get(name);
 
       if (!target) return;
@@ -244,9 +233,7 @@ export function ServiceCategoryGrid({
   );
 
   useEffect(() => {
-    if (selected !== 'Two-wheeler') {
-      moveIndicatorTo(selected);
-    }
+    moveIndicatorTo(selected);
   }, [moveIndicatorTo, selected]);
 
   useEffect(() => {
@@ -299,46 +286,45 @@ export function ServiceCategoryGrid({
 
       {categories.map((category) => {
         const isSelected = category.name === selected;
-        const isAvailable = category.name === 'Auto';
 
         return (
           <Pressable
-            accessibilityLabel={isAvailable ? category.name : `${category.name}, coming soon`}
+            accessibilityLabel={category.name}
             accessibilityRole="radio"
-            accessibilityState={{ disabled: !isAvailable, selected: isSelected }}
-            disabled={!isAvailable}
+            accessibilityState={{ selected: isSelected }}
             key={category.name}
             onLayout={(event) =>
               positionCategory(category.name, event)
             }
             onPress={() => {
-              if (isAvailable) onSelect(category.name);
+              onSelect(category.name);
             }}
             style={({ pressed }) => [
               styles.category,
-              !isAvailable && styles.categoryUnavailable,
               pressed && styles.pressed,
             ]}
           >
             <View style={styles.frame}>
-              <Image
-                resizeMode="contain"
-                source={category.image}
-                style={[
-                  styles.image,
-                  {
-                    transform: [
-                      { scale: category.imageScale },
-                      { translateX: category.imageOffsetX },
-                      { translateY: category.imageOffsetY },
-                    ],
-                  },
-                ]}
-              />
+              {category.image ? (
+                <Image
+                  resizeMode="contain"
+                  source={category.image}
+                  style={[
+                    styles.image,
+                    {
+                      transform: [
+                        { scale: category.imageScale ?? 1 },
+                        { translateX: category.imageOffsetX ?? 0 },
+                        { translateY: category.imageOffsetY ?? 0 },
+                      ],
+                    },
+                  ]}
+                />
+              ) : null}
             </View>
 
             <Text numberOfLines={1} style={styles.name}>
-              {isAvailable ? category.name : `${category.name} · Soon`}
+              {category.name}
             </Text>
           </Pressable>
         );
@@ -361,9 +347,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 6,
     zIndex: 1,
-  },
-  categoryUnavailable: {
-    opacity: 0.55,
   },
 
   selectionIndicator: {

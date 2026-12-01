@@ -1,6 +1,7 @@
 import { AppError } from '../errors/AppError.js';
 import type {
   DriverCoordinates,
+  DriverFareActivationRecord,
   DriverEarnings,
   DriverNotification,
   DriverProfileRecord,
@@ -118,6 +119,26 @@ export class DriverService {
       throw new AppError(400, 'RIDE_STATUS_INVALID', 'The requested ride status is not supported.');
     }
     return this.repository.updateRideStatus(userId, bookingId, status, allowedFrom, this.now());
+  }
+
+  async activateAirConditioning(
+    userId: string,
+    bookingId: string,
+    distanceTravelledMeters: number,
+  ): Promise<DriverFareActivationRecord> {
+    if (
+      !Number.isSafeInteger(distanceTravelledMeters) ||
+      distanceTravelledMeters < 0 ||
+      distanceTravelledMeters > 10_000_000
+    ) {
+      throw new AppError(400, 'INVALID_AC_ACTIVATION_DISTANCE', 'A non-negative whole-meter ride distance is required.');
+    }
+    return this.repository.activateAirConditioning(
+      userId,
+      bookingId,
+      distanceTravelledMeters,
+      this.now(),
+    );
   }
 
   listRides(userId: string): Promise<DriverRideRecord[]> {

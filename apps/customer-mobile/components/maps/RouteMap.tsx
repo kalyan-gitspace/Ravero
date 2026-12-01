@@ -1,5 +1,5 @@
-import { useMemo, useRef } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { colors } from '@ravero/design-tokens';
 import type { MapRoute } from '../../src/api/types';
@@ -20,15 +20,34 @@ export function RouteMap({
   destinationLabel,
 }: RouteMapProps) {
   const mapRef = useRef<MapView>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
   const coordinates = useMemo(
     () => route.geometry.coordinates.map(([longitude, latitude]) => ({ latitude, longitude })),
     [route.geometry.coordinates],
   );
 
+  useEffect(() => {
+    if (!mapReady || mapSize.width === 0 || mapSize.height === 0) return;
+    mapRef.current?.fitToCoordinates([...coordinates, origin, destination], {
+      edgePadding: { top: 120, right: 40, bottom: 28, left: 40 },
+      animated: false,
+    });
+  }, [coordinates, destination, mapReady, mapSize, origin]);
+
   return (
-    <View style={styles.container}>
+    <View
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setMapSize((current) =>
+          current.width === width && current.height === height ? current : { width, height },
+        );
+      }}
+      style={styles.container}
+    >
       <MapView
         ref={mapRef}
+        onMapReady={() => setMapReady(true)}
         provider={PROVIDER_GOOGLE}
         style={StyleSheet.absoluteFill}
         initialRegion={{
@@ -42,27 +61,10 @@ export function RouteMap({
         <Marker coordinate={origin} title="Pickup" description={originLabel} pinColor="#16A34A" />
         <Marker coordinate={destination} title="Destination" description={destinationLabel} pinColor="#DC2626" />
       </MapView>
-      <View pointerEvents="none" style={styles.locationLabels}>
-        <Text numberOfLines={1} style={styles.locationLabel}>Pickup · {originLabel}</Text>
-        <Text numberOfLines={1} style={styles.locationLabel}>Destination · {destinationLabel}</Text>
-      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { minHeight: 180, flex: 1, overflow: 'hidden', backgroundColor: colors.greyLight },
-  locationLabels: { position: 'absolute', top: 8, left: 8, right: 8, gap: 5 },
-  locationLabel: {
-    alignSelf: 'flex-start',
-    maxWidth: '100%',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 12,
-    overflow: 'hidden',
-    backgroundColor: 'rgba(255,255,255,0.94)',
-    color: colors.black,
-    fontSize: 11,
-    fontWeight: '600',
-  },
 });

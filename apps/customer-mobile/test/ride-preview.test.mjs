@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { estimateSelectedRoute, loadRidePreview } from '../src/booking/ridePreview.ts';
+import {
+  createRideBookingRequest,
+  estimateSelectedRoute,
+  isSupportedRideCategory,
+  loadRidePreview,
+  selectShortestValidRoute,
+} from '../src/booking/ridePreview.ts';
+import { createMapRouteRequest } from '../src/maps/routeRequest.ts';
 
 const request = {
   serviceTypeCode: 'AUTO',
@@ -63,7 +70,78 @@ const estimate = {
   expiresAt: '2026-11-24T10:00:00.000Z',
 };
 
-test('ride preview routes the selected booking coordinates before requesting its estimate', async () => {
+test('booking requests preserve full location details for the supported ride category', () => {
+  const pickup = {
+    label: 'Charminar',
+    address: 'Charminar, Hyderabad, Telangana',
+    latitude: 17.3616,
+    longitude: 78.4747,
+    placeId: 'pickup-place',
+  };
+  const dropoff = {
+    label: 'Gachibowli',
+    address: 'Gachibowli, Hyderabad, Telangana',
+    latitude: 17.4401,
+    longitude: 78.3489,
+    placeId: 'drop-place',
+  };
+  const stops = [{ label: 'Madhapur', address: 'Madhapur, Hyderabad' }];
+  const request = createRideBookingRequest(
+    'AUTO',
+    pickup,
+    dropoff,
+    stops,
+    '2026-11-25T10:00:00.000Z',
+  );
+
+  assert.deepEqual(request, {
+    serviceTypeCode: 'AUTO',
+    pickup,
+    dropoff,
+    stops,
+    scheduledAt: '2026-11-25T10:00:00.000Z',
+  });
+});
+
+test('map route requests strip location metadata rejected by the strict backend schema', () => {
+  const origin = {
+    label: 'Charminar',
+    address: 'Charminar, Hyderabad',
+    latitude: 17.3616,
+    longitude: 78.4747,
+    placeId: 'pickup-place',
+  };
+  const destination = {
+    label: 'Gachibowli',
+    address: 'Gachibowli, Hyderabad',
+    latitude: 17.4401,
+    longitude: 78.3489,
+    placeId: 'drop-place',
+  };
+
+  assert.deepEqual(createMapRouteRequest(origin, destination), {
+    origin: { latitude: 17.3616, longitude: 78.4747 },
+    destination: { latitude: 17.4401, longitude: 78.3489 },
+  });
+});
+
+test('configured Cab tariffs can be booked while categories without fares stay blocked', () => {
+  assert.equal(isSupportedRideCategory('CAB_ECO_AC'), true);
+  assert.equal(isSupportedRideCategory('CAB_PREMIUM_NON_AC'), true);
+  assert.equal(isSupportedRideCategory('RENTALS'), false);
+  assert.equal(createRideBookingRequest('RENTALS', request.pickup, request.dropoff, []), null);
+  assert.equal(
+    createRideBookingRequest('CAB_ECO_AC', request.pickup, request.dropoff, [])?.serviceTypeCode,
+    'CAB_ECO_AC',
+  );
+});
+
+test('shortest valid route is selected even when the route API returns alternatives in another order', () => {
+  assert.equal(selectShortestValidRoute([routes[1], routes[0]]), routes[0]);
+  assert.equal(selectShortestValidRoute([{ ...routes[0], fareRouteToken: '' }]), null);
+});
+
+test('ride preview routes the selected booking coordinates before estimating the shortest route', async () => {
   const calls = [];
   let routeCallback;
   const api = {
@@ -90,10 +168,10 @@ test('ride preview routes the selected booking coordinates before requesting its
     },
     { operation: 'estimate', input: request, fareRouteToken: 'route-token-1' },
   ]);
-  assert.equal(routeCallback, routes);
+  assert.deepEqual(routeCallback, [routes[0]]);
   assert.equal(result.estimate, estimate);
   assert.equal(result.fareRouteToken, 'route-token-1');
-  assert.equal(result.routes.length, 2);
+  assert.equal(result.routes.length, 1);
   assert.equal(result.routes[0].distanceMeters, 13500);
 });
 

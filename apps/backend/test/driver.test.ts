@@ -9,6 +9,7 @@ import {
 } from '../src/driver/service.js';
 import type {
   DriverCoordinates,
+  DriverFareActivationRecord,
   DriverEarnings,
   DriverNotification,
   DriverProfileRecord,
@@ -75,6 +76,25 @@ class FakeDriverRepository implements DriverRepository {
   ): Promise<DriverRideRecord> {
     this.calls.push({ method: 'updateRideStatus', args });
     throw new Error('not used');
+  }
+  async activateAirConditioning(
+    ...args: [string, string, number, Date]
+  ): Promise<DriverFareActivationRecord> {
+    this.calls.push({ method: 'activateAirConditioning', args });
+    return {
+      bookingId: args[1],
+      nonAcServiceTypeCode: 'CAB_ECO_NON_AC',
+      acServiceTypeCode: 'CAB_ECO_AC',
+      activationDistanceMeters: args[2],
+      totalDistanceMeters: 15_000,
+      remainingDistanceMeters: 15_000 - args[2],
+      originalFareAmount: 339.5,
+      fareBeforeActivationAmount: 215,
+      acRemainingFareAmount: 134,
+      finalFareAmount: 349,
+      fareBreakdown: [],
+      createdAt: args[3],
+    };
   }
   async listRides(userId: string): Promise<DriverRideRecord[]> {
     this.calls.push({ method: 'listRides', args: [userId] });
@@ -149,6 +169,25 @@ test('ride transitions reject unsupported states before persistence', async () =
     (error: unknown) => error instanceof AppError && error.code === 'RIDE_STATUS_INVALID',
   );
   assert.equal(repository.calls.length, 0);
+});
+
+test('AC activation records the driver-reported trip progress and rejects invalid distance', async () => {
+  const repository = new FakeDriverRepository();
+  const now = new Date('2026-03-01T10:00:00.000Z');
+  const service = new DriverService(repository, () => now);
+
+  await assert.rejects(
+    service.activateAirConditioning('driver-1', 'booking-1', -1),
+    (error: unknown) => error instanceof AppError && error.code === 'INVALID_AC_ACTIVATION_DISTANCE',
+  );
+  assert.equal(repository.calls.length, 0);
+
+  const activation = await service.activateAirConditioning('driver-1', 'booking-1', 8_000);
+  assert.equal(activation.activationDistanceMeters, 8_000);
+  assert.deepEqual(repository.calls[0], {
+    method: 'activateAirConditioning',
+    args: ['driver-1', 'booking-1', 8_000, now],
+  });
 });
 
 test('notification read updates are scoped and report missing notifications', async () => {

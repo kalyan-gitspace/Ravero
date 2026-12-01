@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { AppError } from '../src/errors/AppError.js';
-import { calculateAutoFare } from '../src/booking/fare.js';
+import {
+  calculateAutoFare,
+  calculateCabFare,
+  calculateCabFareAfterAcActivation,
+} from '../src/booking/fare.js';
 import {
   createFareRouteToken,
   FARE_ROUTE_QUOTE_TTL_MS,
@@ -22,8 +26,12 @@ class InMemoryBookingRepository implements BookingRepository {
   createCount = 0;
   readonly serviceTypes = new Map<string, ServiceTypeRecord>([
     ['AUTO', { id: randomUUID(), code: 'AUTO', name: 'Auto' }],
-    ['CAB', { id: randomUUID(), code: 'CAB', name: 'Cab' }],
-    ['TWO_WHEELER', { id: randomUUID(), code: 'TWO_WHEELER', name: 'Two-wheeler' }],
+    ['CAB_ECO_NON_AC', { id: randomUUID(), code: 'CAB_ECO_NON_AC', name: 'Ravero-Eco Non AC' }],
+    ['CAB_ECO_AC', { id: randomUUID(), code: 'CAB_ECO_AC', name: 'Ravero-Eco AC' }],
+    ['CAB_PREMIUM_NON_AC', { id: randomUUID(), code: 'CAB_PREMIUM_NON_AC', name: 'Premium Non AC' }],
+    ['CAB_PREMIUM_AC', { id: randomUUID(), code: 'CAB_PREMIUM_AC', name: 'Premium AC' }],
+    ['CAB_XL_NON_AC', { id: randomUUID(), code: 'CAB_XL_NON_AC', name: 'Ravero-XL Non AC' }],
+    ['CAB_XL_AC', { id: randomUUID(), code: 'CAB_XL_AC', name: 'Ravero-XL AC' }],
   ]);
 
   async getActiveServiceType(code: string): Promise<ServiceTypeRecord | null> {
@@ -153,12 +161,16 @@ test('approved progressive Auto fares match all required distance boundaries', a
     [1.59, 30],
     [1.6, 30],
     [1.61, 30.13],
+    [2, 35.2],
+    [3, 48.2],
     [4.99, 74.07],
     [5, 74.2],
     [5.01, 74.31],
     [9.99, 129.09],
     [10, 129.2],
     [10.01, 129.31],
+    [12, 150.2],
+    [15, 181.7],
     [19.99, 234.1],
     [20, 234.2],
     [20.01, 234.3],
@@ -198,6 +210,121 @@ test('Auto fare rejects absent, non-finite, zero, and negative route distances',
         error instanceof AppError && error.statusCode === 400 && error.code === 'INVALID_ROUTE_DISTANCE',
     );
   }
+});
+
+test('Cab Tariff V3.0 applies progressive category-specific slabs', async () => {
+  const { service, request, routeQuoteSecret, now } = createHarness();
+  const tariffs = [
+    { code: 'CAB_ECO_NON_AC', base: 110, rateFirst: 21, rateAfter: 13.5, at5: 152, at12: 299, at15: 339.5, at20: 407 },
+    { code: 'CAB_ECO_AC', base: 120, rateFirst: 23, rateAfter: 14, at5: 166, at12: 327, at15: 369, at20: 439 },
+    { code: 'CAB_PREMIUM_NON_AC', base: 130, rateFirst: 24, rateAfter: 14.5, at5: 178, at12: 346, at15: 389.5, at20: 462 },
+    { code: 'CAB_PREMIUM_AC', base: 145, rateFirst: 27, rateAfter: 16, at5: 199, at12: 388, at15: 436, at20: 516 },
+    { code: 'CAB_XL_NON_AC', base: 170, rateFirst: 29, rateAfter: 22, at5: 228, at12: 431, at15: 497, at20: 607 },
+    { code: 'CAB_XL_AC', base: 190, rateFirst: 33, rateAfter: 26, at5: 256, at12: 487, at15: 565, at20: 695 },
+  ] as const;
+
+  for (const tariff of tariffs) {
+    for (const [distanceKm, expectedTotal] of [
+      [2, tariff.base],
+      [3, tariff.base],
+      [5, tariff.at5],
+      [12, tariff.at12],
+      [15, tariff.at15],
+      [20, tariff.at20],
+    ] as const) {
+      const fareRouteToken = createFareRouteToken({
+        customerId: 'customer-1',
+        origin: { latitude: 17.4123, longitude: 78.4482 },
+        destination: { latitude: 17.3616, longitude: 78.4747 },
+        distanceMeters: distanceKm * 1000,
+        durationSeconds: 2_400,
+        profile: 'driving-car',
+      }, routeQuoteSecret, now.getTime());
+      const estimate = await service.estimate('customer-1', {
+        ...request,
+        serviceTypeCode: tariff.code,
+        fareRouteToken,
+      });
+
+      assert.equal(estimate.totalAmount, expectedTotal, `${tariff.code} ${distanceKm} km`);
+      assert.equal(estimate.baseAmount, tariff.base);
+      assert.equal(estimate.distanceBreakdown?.[0].amount, tariff.base);
+      assert.equal(estimate.platformFeeAmount, 0);
+      assert.equal(estimate.driverCommissionAmount, 0);
+    }
+
+    const justPastFirstSlab = calculateCabFare(3_010, tariff.code);
+    assert.equal(
+      justPastFirstSlab.totalAmount,
+      Number((tariff.base * 100 + tariff.rateFirst) / 100),
+      `${tariff.code} applies the 3–12 km rate only to the extra 0.01 km`,
+    );
+    const justPastSecondSlab = calculateCabFare(12_010, tariff.code);
+    assert.equal(
+      justPastSecondSlab.totalAmount,
+      tariff.at12 + Math.round(tariff.rateAfter) / 100,
+      `${tariff.code} applies the above-12 km rate only beyond 12 km`,
+    );
+  }
+});
+
+test('Cab fare rejects invalid route distances', () => {
+  for (const distance of [undefined, Number.NaN, Number.POSITIVE_INFINITY, 0, -1]) {
+    assert.throws(
+      () => calculateCabFare(distance, 'CAB_ECO_NON_AC'),
+      (error: unknown) =>
+        error instanceof AppError && error.statusCode === 400 && error.code === 'INVALID_ROUTE_DISTANCE',
+    );
+  }
+});
+
+test('mid-ride AC activation applies AC rates only after the recorded distance', () => {
+  const adjustment = calculateCabFareAfterAcActivation(15_000, 8_000, 'CAB_ECO_NON_AC');
+
+  assert.equal(adjustment.acTariffCode, 'CAB_ECO_AC');
+  assert.equal(adjustment.totalDistanceMeters, 15_000);
+  assert.equal(adjustment.activationDistanceMeters, 8_000);
+  assert.equal(adjustment.remainingDistanceMeters, 7_000);
+  assert.equal(adjustment.originalFareAmount, 339.5);
+  assert.equal(adjustment.fareBeforeActivationAmount, 215);
+  assert.equal(adjustment.acRemainingFareAmount, 134);
+  assert.equal(adjustment.finalFareAmount, 349);
+  assert.deepEqual(
+    adjustment.distanceBreakdown.map(({ label, amount }) => [label, amount]),
+    [
+      ['Initial fixed fare (first 3 km)', 110],
+      ['Non-AC · 3–12 km at ₹21/km', 105],
+      ['AC · 3–12 km at ₹23/km', 92],
+      ['AC · Above 12 km at ₹14/km', 42],
+    ],
+  );
+});
+
+test('mid-ride AC activation maps every non-AC product to its matching AC tariff', () => {
+  const tariffPairs = [
+    { nonAc: 'CAB_ECO_NON_AC', ac: 'CAB_ECO_AC', expected: 349 },
+    { nonAc: 'CAB_PREMIUM_NON_AC', ac: 'CAB_PREMIUM_AC', expected: 406 },
+    { nonAc: 'CAB_XL_NON_AC', ac: 'CAB_XL_AC', expected: 525 },
+  ] as const;
+
+  for (const pair of tariffPairs) {
+    const adjustment = calculateCabFareAfterAcActivation(15_000, 8_000, pair.nonAc);
+    assert.equal(adjustment.acTariffCode, pair.ac);
+    assert.equal(adjustment.finalFareAmount, pair.expected);
+  }
+});
+
+test('mid-ride AC activation does not restart the fixed fare and validates route distance', () => {
+  const earlyActivation = calculateCabFareAfterAcActivation(15_000, 2_000, 'CAB_ECO_NON_AC');
+  const endActivation = calculateCabFareAfterAcActivation(15_000, 15_000, 'CAB_ECO_NON_AC');
+
+  assert.equal(earlyActivation.finalFareAmount, 359);
+  assert.equal(earlyActivation.distanceBreakdown[0].amount, 110);
+  assert.equal(endActivation.finalFareAmount, endActivation.originalFareAmount);
+  assert.throws(
+    () => calculateCabFareAfterAcActivation(15_000, 15_001, 'CAB_ECO_NON_AC'),
+    (error: unknown) => error instanceof AppError && error.code === 'INVALID_AC_ACTIVATION_DISTANCE',
+  );
 });
 
 test('switching signed ORS alternatives recalculates and persists the selected route fare', async () => {
@@ -306,4 +433,14 @@ test('unseeded or inactive service types cannot be estimated', async () => {
     (error: unknown) =>
       error instanceof AppError && error.statusCode === 400 && error.code === 'SERVICE_TYPE_UNAVAILABLE',
   );
+});
+
+test('retired ride categories and V2 Cab codes cannot be estimated', async () => {
+  const { service, request } = createHarness();
+  for (const retiredCode of ['TWO_WHEELER', 'CAB', 'CAB_GO_NON_AC', 'CAB_GO_AC']) {
+    await assert.rejects(
+      service.estimate('customer-1', { ...request, serviceTypeCode: retiredCode }),
+      (error: unknown) => error instanceof AppError && error.code === 'SERVICE_TYPE_UNAVAILABLE',
+    );
+  }
 });

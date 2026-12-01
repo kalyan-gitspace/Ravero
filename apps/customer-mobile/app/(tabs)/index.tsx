@@ -1,20 +1,17 @@
 import {
-  ArrowLeft,
   Bell,
   ArrowDownUp,
   ChevronRight,
   Clock3,
   Heart,
-  Navigation2,
   Plus,
-  Search,
   UsersRound,
+  X,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AppState,
   Keyboard,
-  Modal,
   Image,
   Pressable,
   ScrollView,
@@ -27,23 +24,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../../components/Icon';
 import { useLocationSelection } from '../../components/location/LocationSelectionContext';
-import { RouteMap } from '../../components/maps/RouteMap';
-import { customerApi } from '../../src/api/client';
-import type {
-  BookingEstimate,
-  BookingLocation,
-  BookingRequest,
-  MapRoute,
-} from '../../src/api/types';
+import type { BookingLocation } from '../../src/api/types';
 import type {
   LocationTarget,
   RecentLocationReference,
 } from '../../src/location/types';
 import { getRecentLocations } from '../../src/location/recentLocations';
-import { estimateSelectedRoute, loadRidePreview } from '../../src/booking/ridePreview';
 import { QuickActionCard } from '../../components/home/QuickActionCard';
 import { RecentPlaceRow } from '../../components/home/RecentPlaceRow';
-import { ServiceCategoryGrid, type RideCategory } from '../../components/home/ServiceCategoryGrid';
+import { ServiceCategoryGrid } from '../../components/home/ServiceCategoryGrid';
+import { useBookingSelection } from '../../components/booking/BookingSelectionContext';
+import { RIDE_CATEGORIES } from '../../src/booking/rideSelection';
 import { SectionHeading } from '../../components/home/SectionHeading';
 import { TitaniumCard } from '../../components/home/TitaniumCard';
 import { getGreetingForTime } from '../../src/utils/greeting';
@@ -93,33 +84,16 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { stops: stopsParam, scheduledAt: scheduledAtParam, category: categoryParam } =
     useLocalSearchParams<{ stops?: string; scheduledAt?: string; category?: string }>();
-  const { pickup, drop, selectLocation, swapLocations } = useLocationSelection();
+  const { pickup, drop, selectLocation, clearLocation, swapLocations } = useLocationSelection();
+  const { selectedCategory, selectCategory, setScheduledAt: setSharedScheduledAt } =
+    useBookingSelection();
   const routeParams = useMemo(
     () => parseRouteParams(stopsParam, scheduledAtParam),
     [scheduledAtParam, stopsParam],
   );
   const [greeting, setGreeting] = useState(() => getGreetingForTime(new Date()));
   const [recentPlaces, setRecentPlaces] = useState<RecentLocationReference[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<RideCategory>('Auto');
-  const [ridePreviewVisible, setRidePreviewVisible] = useState(false);
-  const [bookingRequest, setBookingRequest] = useState<BookingRequest | null>(null);
-  const [bookingEstimate, setBookingEstimate] = useState<BookingEstimate | null>(null);
-  const [estimateRouteToken, setEstimateRouteToken] = useState<string | null>(null);
-  const [estimateLoading, setEstimateLoading] = useState(false);
-  const [bookingLoading, setBookingLoading] = useState(false);
-  const [routeSummary, setRouteSummary] = useState<{
-    distanceKm: number;
-    durationMinutes: number;
-  } | null>(null);
-  const [routeOptions, setRouteOptions] = useState<MapRoute[]>([]);
-  const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
-  const [mapPreviewVisible, setMapPreviewVisible] = useState(false);
-  const [routeLoading, setRouteLoading] = useState(false);
-  const [routeError, setRouteError] = useState<string | null>(null);
   const [bookingError, setBookingError] = useState<string | null>(routeParams.error);
-  const idempotencyKey = useRef<string | null>(null);
-  const routeRequestId = useRef(0);
-  const fareRequestId = useRef(0);
   const [stops, setStops] = useState<BookingLocation[]>(routeParams.stops ?? []);
   const [scheduledAt, setScheduledAt] = useState<string | undefined>(routeParams.scheduledAt);
   const [recentPlacesError, setRecentPlacesError] = useState<string | null>(null);
@@ -154,25 +128,11 @@ export default function HomeScreen() {
   }, []);
 
   useEffect(() => {
-    if (typeof categoryParam === 'string' && categoryParam) {
-      const allowedCategories: RideCategory[] = [
-        'Auto',
-        'Cab',
-        'Rentals',
-        'Package',
-        'Schedule',
-        'Transport',
-        'Machinery',
-        'Outstation',
-        'Two-wheeler',
-      ];
-      if (allowedCategories.includes(categoryParam as RideCategory)) {
-        void Promise.resolve().then(() => {
-          setSelectedCategory(categoryParam as RideCategory);
-        });
-      }
+    if (typeof categoryParam === 'string') {
+      const category = RIDE_CATEGORIES.find((candidate) => candidate === categoryParam);
+      if (category) selectCategory(category);
     }
-  }, [categoryParam]);
+  }, [categoryParam, selectCategory]);
 
   useEffect(() => {
     let active = true;
@@ -198,159 +158,55 @@ export default function HomeScreen() {
   useEffect(() => {
     void Promise.resolve().then(() => {
       if (routeParams.stops) setStops(routeParams.stops);
-      if (routeParams.scheduledAt) setScheduledAt(routeParams.scheduledAt);
+      if (routeParams.scheduledAt) {
+        setScheduledAt(routeParams.scheduledAt);
+        setSharedScheduledAt(routeParams.scheduledAt);
+      }
       if (routeParams.error) setBookingError(routeParams.error);
     });
-  }, [routeParams]);
+  }, [routeParams, setSharedScheduledAt]);
 
   const openLocationPicker = (target: LocationTarget) => {
     Keyboard.dismiss();
-    router.push({ pathname: '/location-search', params: { target } });
-  };
-
-  const handleReviewRide = () => {
-    Keyboard.dismiss();
-    if (!pickup || !drop) {
-      return;
-    }
-
-    const serviceTypeCodes: Record<RideCategory, BookingRequest['serviceTypeCode']> = {
-      Auto: 'AUTO',
-      Cab: 'CAB',
-      'Two-wheeler': 'TWO_WHEELER',
-      Rentals: 'RENTALS',
-      Package: 'PACKAGE',
-      Schedule: 'SCHEDULE',
-      Transport: 'TRANSPORT',
-      Machinery: 'MACHINERY',
-      Outstation: 'OUTSTATION',
-    };
-    const serviceTypeCode = serviceTypeCodes[selectedCategory];
-    const request: BookingRequest = {
-      serviceTypeCode,
-      pickup: {
-        label: pickup.label,
-        address: pickup.address,
-        latitude: pickup.latitude,
-        longitude: pickup.longitude,
-        ...(pickup.placeId ? { placeId: pickup.placeId } : {}),
+    router.push({
+      pathname: '/location-search',
+      params: {
+        target,
+        category: selectedCategory,
+        ...(stops.length > 0
+          ? { stops: JSON.stringify(stops.map((stop) => stop.address)) }
+          : {}),
+        ...(scheduledAt ? { scheduledAt } : {}),
       },
-      dropoff: {
-        label: drop.label,
-        address: drop.address,
-        latitude: drop.latitude,
-        longitude: drop.longitude,
-        ...(drop.placeId ? { placeId: drop.placeId } : {}),
-      },
-      stops,
-      ...(scheduledAt ? { scheduledAt } : {}),
-    };
-    setBookingRequest(request);
-    setBookingEstimate(null);
-    setEstimateRouteToken(null);
-    setBookingError(null);
-    setRouteSummary(null);
-    setRouteOptions([]);
-    setSelectedRouteIndex(0);
-    setMapPreviewVisible(false);
-    setRouteError(null);
-    setRouteLoading(true);
-    const routeRequest = ++routeRequestId.current;
-    fareRequestId.current += 1;
-    setEstimateLoading(true);
-    setRidePreviewVisible(true);
-    void loadRidePreview(customerApi, request, (routes) => {
-      if (routeRequest !== routeRequestId.current) return;
-      setRouteOptions(routes);
-      setSelectedRouteIndex(0);
-      setRouteSummary({
-        distanceKm: routes[0].distanceKm,
-        durationMinutes: routes[0].durationMinutes,
-      });
-      setRouteLoading(false);
-    })
-      .then((result) => {
-        if (routeRequest !== routeRequestId.current) return;
-        if (result.ok) {
-          setBookingEstimate(result.estimate);
-          setEstimateRouteToken(result.fareRouteToken);
-          return;
-        }
-
-        const message = result.error instanceof Error
-          ? result.error.message
-          : result.step === 'route'
-            ? 'Could not calculate the route.'
-            : 'Could not load a fare estimate.';
-        if (result.step === 'route') setRouteError(message);
-        else setBookingError(message);
-      })
-      .finally(() => {
-        if (routeRequest !== routeRequestId.current) return;
-        setRouteLoading(false);
-        setEstimateLoading(false);
-      });
-  };
-
-  const handleSelectRoute = (index: number) => {
-    const route = routeOptions[index];
-    if (!route || !bookingRequest) return;
-
-    setSelectedRouteIndex(index);
-    setRouteSummary({
-      distanceKm: route.distanceKm,
-      durationMinutes: route.durationMinutes,
     });
-    setBookingEstimate(null);
-    setEstimateRouteToken(null);
-    setBookingError(null);
-    setEstimateLoading(true);
-    const fareRequest = ++fareRequestId.current;
-
-    void estimateSelectedRoute(customerApi, bookingRequest, route)
-      .then((estimate) => {
-        if (fareRequest !== fareRequestId.current) return;
-        setBookingEstimate(estimate);
-        setEstimateRouteToken(route.fareRouteToken);
-      })
-      .catch((error: unknown) => {
-        if (fareRequest !== fareRequestId.current) return;
-        setBookingError(error instanceof Error ? error.message : 'Could not load a fare estimate.');
-      })
-      .finally(() => {
-        if (fareRequest === fareRequestId.current) setEstimateLoading(false);
-      });
   };
 
-  const handleCreateBooking = async () => {
-    const selectedRoute = routeOptions[selectedRouteIndex];
+  const selectRecentDestination = (place: RecentLocationReference) => {
+    const location = {
+      label: place.label,
+      address: place.address,
+      placeId: place.placeId,
+      latitude: place.latitude,
+      longitude: place.longitude,
+    };
+    selectLocation('drop', location);
     if (
-      !bookingRequest ||
-      !bookingEstimate ||
-      !selectedRoute ||
-      estimateRouteToken !== selectedRoute.fareRouteToken ||
-      !routeSummary ||
-      routeLoading ||
-      estimateLoading ||
-      routeError ||
-      bookingLoading
-    ) return;
-    idempotencyKey.current ??= `customer-${Date.now()}-${Math.random().toString(36).slice(2, 14)}`;
-    setBookingLoading(true);
-    setBookingError(null);
-    try {
-      await customerApi.createBooking(
-        bookingRequest,
-        selectedRoute.fareRouteToken,
-        idempotencyKey.current,
-      );
-      idempotencyKey.current = null;
-      setRidePreviewVisible(false);
-      router.push('/(tabs)/bookings');
-    } catch (error) {
-      setBookingError(error instanceof Error ? error.message : 'Could not save this booking request.');
-    } finally {
-      setBookingLoading(false);
+      pickup &&
+      Number.isFinite(pickup.latitude) &&
+      Number.isFinite(pickup.longitude) &&
+      Number.isFinite(location.latitude) &&
+      Number.isFinite(location.longitude)
+    ) {
+      router.push({
+        pathname: '/route-preview',
+        params: {
+          category: selectedCategory,
+          ...(stops.length > 0
+            ? { stops: JSON.stringify(stops.map((stop) => stop.address)) }
+            : {}),
+          ...(scheduledAt ? { scheduledAt } : {}),
+        },
+      });
     }
   };
 
@@ -393,12 +249,12 @@ export default function HomeScreen() {
               <View style={styles.dropMarker} />
             </View>
             <View style={styles.fields}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => openLocationPicker('pickup')}
-                style={styles.pickupField}
-              >
-                <View style={styles.fieldCopy}>
+              <View style={styles.pickupField}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => openLocationPicker('pickup')}
+                  style={styles.fieldCopy}
+                >
                   <Text style={styles.fieldLabel}>PICKUP</Text>
                   <Text numberOfLines={1} style={styles.fieldValue}>
                     {pickup?.label ?? 'Choose pickup'}
@@ -406,9 +262,20 @@ export default function HomeScreen() {
                       <Text style={styles.addressInline}> · {pickup.address}</Text>
                     ) : null}
                   </Text>
-                </View>
-                <Icon color={colors.textSecondary} icon={ChevronRight} size={17} />
-              </Pressable>
+                </Pressable>
+                {pickup ? (
+                  <Pressable
+                    accessibilityLabel="Clear pickup"
+                    accessibilityRole="button"
+                    onPress={() => clearLocation('pickup')}
+                    style={styles.clearLocationButton}
+                  >
+                    <Icon color={colors.textSecondary} icon={X} size={17} />
+                  </Pressable>
+                ) : (
+                  <Icon color={colors.textSecondary} icon={ChevronRight} size={17} />
+                )}
+              </View>
               <View style={styles.divider} />
               <View style={styles.destinationField}>
                 <Pressable
@@ -437,6 +304,16 @@ export default function HomeScreen() {
                     size={17}
                   />
                 </Pressable>
+                {drop ? (
+                  <Pressable
+                    accessibilityLabel="Clear destination"
+                    accessibilityRole="button"
+                    onPress={() => clearLocation('drop')}
+                    style={styles.clearLocationButton}
+                  >
+                    <Icon color={colors.textSecondary} icon={X} size={17} />
+                  </Pressable>
+                ) : null}
               </View>
             </View>
           </View>
@@ -444,37 +321,12 @@ export default function HomeScreen() {
 
         <View style={styles.section}>
           <SectionHeading title="Choose a service category" />
-          <ServiceCategoryGrid selected={selectedCategory} onSelect={setSelectedCategory} />
+          <ServiceCategoryGrid selected={selectedCategory} onSelect={selectCategory} />
           <Text style={styles.note}>
-            Categories are for preview only. Availability and eligibility are subject to confirmation.
+            Choose a category to see its available ride options after selecting your locations.
           </Text>
         </View>
-
-        <Pressable
-          accessibilityRole="button"
-          disabled={!pickup || !drop || !selectedCategory}
-          onPress={handleReviewRide}
-          style={({ pressed }) => [
-            styles.searchButton,
-            (!pickup || !drop || !selectedCategory) && styles.searchButtonDisabled,
-            pressed && styles.pressed,
-          ]}
-        >
-          <Icon
-            color={pickup && drop && selectedCategory ? colors.white : colors.textSecondary}
-            icon={Search}
-            size={18}
-          />
-          <Text
-            style={[
-              styles.searchButtonText,
-              (!pickup || !drop || !selectedCategory) && styles.searchButtonTextDisabled,
-            ]}
-          >
-            Review ride
-          </Text>
-        </Pressable>
-        {bookingError && !ridePreviewVisible ? (
+        {bookingError ? (
           <Text accessibilityRole="alert" style={styles.bookingError}>
             {bookingError}
           </Text>
@@ -492,6 +344,7 @@ export default function HomeScreen() {
                   router.push({
                     pathname: action.route,
                     params: {
+                      category: selectedCategory,
                       ...(drop ? { destination: drop.label } : {}),
                       ...(stops.length > 0
                         ? { stops: JSON.stringify(stops.map((stop) => stop.address)) }
@@ -515,13 +368,7 @@ export default function HomeScreen() {
             {recentPlaces.map((place) => (
               <RecentPlaceRow
                 key={place.placeId}
-                onPress={() => selectLocation('drop', {
-                  label: place.label,
-                  address: place.address,
-                  placeId: place.placeId,
-                  latitude: place.latitude,
-                  longitude: place.longitude,
-                })}
+                onPress={() => selectRecentDestination(place)}
                 place={{
                   name: place.label || place.query || 'Recent location',
                   address: place.address,
@@ -547,199 +394,6 @@ export default function HomeScreen() {
         </Text>
       </ScrollView>
 
-      <Modal
-        animationType="fade"
-        onRequestClose={() => {
-          if (mapPreviewVisible) setMapPreviewVisible(false);
-          else setRidePreviewVisible(false);
-        }}
-        transparent
-        visible={ridePreviewVisible}
-      >
-        <View style={styles.previewScrim}>
-          <View style={styles.previewCard}>
-            {mapPreviewVisible ? (
-              <>
-                <Pressable
-                  accessibilityLabel="Back to ride preview"
-                  accessibilityRole="button"
-                  onPress={() => setMapPreviewVisible(false)}
-                  style={styles.mapPreviewBack}
-                >
-                  <Icon icon={ArrowLeft} size={19} />
-                  <Text style={styles.mapPreviewBackText}>Back to ride preview</Text>
-                </Pressable>
-                <View style={styles.routeMapPreview}>
-                  {pickup && drop && routeOptions[selectedRouteIndex] ? (
-                    <RouteMap
-                      destination={drop}
-                      destinationLabel={drop.label}
-                      origin={pickup}
-                      originLabel={pickup.label}
-                      route={routeOptions[selectedRouteIndex]}
-                    />
-                  ) : (
-                    <Text style={styles.routeMapUnavailable}>
-                      The selected route map is unavailable.
-                    </Text>
-                  )}
-                </View>
-                {routeSummary ? (
-                  <Text style={styles.mapPreviewMetrics}>
-                    {routeSummary.distanceKm.toFixed(1)} km · {Math.ceil(routeSummary.durationMinutes)} min
-                  </Text>
-                ) : null}
-                {routeOptions.length > 1 ? (
-                  <ScrollView
-                    contentContainerStyle={styles.mapRouteChoices}
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                  >
-                    {routeOptions.map((route, index) => (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: selectedRouteIndex === index }}
-                        key={`${route.distanceMeters}-${index}`}
-                        onPress={() => handleSelectRoute(index)}
-                        style={[
-                          styles.mapRouteChoice,
-                          selectedRouteIndex === index && styles.mapRouteChoiceSelected,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.mapRouteChoiceText,
-                            selectedRouteIndex === index && styles.mapRouteChoiceTextSelected,
-                          ]}
-                        >
-                          Route {index + 1} · {route.distanceKm.toFixed(1)} km
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
-                ) : null}
-              </>
-            ) : (
-              <>
-            <View style={styles.previewIcon}>
-              <Icon icon={Navigation2} size={21} />
-            </View>
-            <Text style={styles.previewTitle}>Your ride preview</Text>
-            <Text style={styles.previewSubtitle}>Review the request details before saving.</Text>
-            <View style={styles.previewRoute}>
-              <Text style={styles.previewLabel}>FROM</Text>
-              <Text style={styles.previewValue}>{pickup?.label ?? 'Pickup not selected'}</Text>
-              <View style={styles.previewDivider} />
-              <Text style={styles.previewLabel}>TO</Text>
-              <Text style={styles.previewValue}>{drop?.label ?? 'Drop not selected'}</Text>
-            </View>
-            <View style={styles.previewCategory}>
-              <Text style={styles.previewLabel}>CATEGORY</Text>
-              <Text style={styles.previewValue}>{selectedCategory}</Text>
-            </View>
-            <View style={styles.routeSummary}>
-              <Text style={styles.previewLabel}>ROAD ROUTE</Text>
-              {routeLoading ? (
-                <Text style={styles.routeSummaryText}>Calculating distance and time…</Text>
-              ) : routeSummary ? (
-                <>
-                  <Text style={styles.routeSummaryText}>
-                    {routeSummary.distanceKm.toFixed(1)} km · {Math.ceil(routeSummary.durationMinutes)} min
-                  </Text>
-                  <Pressable
-                    accessibilityLabel="View route on map"
-                    accessibilityRole="button"
-                    onPress={() => setMapPreviewVisible(true)}
-                    style={styles.viewRouteButton}
-                  >
-                    <Text style={styles.viewRouteText}>View route on map</Text>
-                  </Pressable>
-                </>
-              ) : (
-                <Text accessibilityRole={routeError ? 'alert' : undefined} style={styles.routeSummaryText}>
-                  {routeError ?? 'Route preview is unavailable.'}
-                </Text>
-              )}
-            </View>
-            {stops.length > 0 || scheduledAt ? (
-              <View style={styles.previewOptions}>
-                {stops.length > 0 ? (
-                  <Text style={styles.previewOptionText}>
-                    {stops.length} additional {stops.length === 1 ? 'stop' : 'stops'}
-                  </Text>
-                ) : null}
-                {scheduledAt ? (
-                  <Text style={styles.previewOptionText}>
-                    Scheduled · {new Date(scheduledAt).toLocaleString('en-IN')}
-                  </Text>
-                ) : null}
-              </View>
-            ) : null}
-            <View style={styles.farePanel}>
-              <Text style={styles.previewLabel}>AUTO FARE ESTIMATE</Text>
-              {estimateLoading ? (
-                <Text style={styles.fareValue}>Calculating…</Text>
-              ) : bookingEstimate ? (
-                <Text style={styles.fareValue}>
-                  {bookingEstimate.currency} {bookingEstimate.totalAmount.toFixed(2)}
-                </Text>
-              ) : null}
-              {bookingEstimate ? (
-                <>
-                  <Text style={styles.fareDisclaimer}>
-                    {bookingEstimate.distanceKm.toFixed(2)} km · base fare ₹{bookingEstimate.baseAmount.toFixed(2)}
-                  </Text>
-                  <Text style={styles.fareDisclaimer}>
-                    Progressive distance fare ₹{bookingEstimate.distanceAmount.toFixed(2)} · time ₹0.00 · platform ₹0.00
-                  </Text>
-                </>
-              ) : null}
-              <Text style={styles.fareDisclaimer}>
-                Backend-calculated fare from the selected ORS route. Rounded to the nearest paisa (half-up).
-              </Text>
-            </View>
-            <Text style={styles.previewDisclaimer}>
-              Cash payment · 0% driver commission · ₹0 platform fee.
-            </Text>
-            {bookingError ? <Text style={styles.bookingError}>{bookingError}</Text> : null}
-            <Pressable
-              disabled={
-                routeLoading ||
-                estimateLoading ||
-                !routeSummary ||
-                Boolean(routeError) ||
-                !bookingEstimate ||
-                bookingLoading
-              }
-              onPress={() => void handleCreateBooking()}
-              style={({ pressed }) => [
-                styles.previewButton,
-                (
-                  routeLoading ||
-                  estimateLoading ||
-                  !routeSummary ||
-                  Boolean(routeError) ||
-                  !bookingEstimate ||
-                  bookingLoading
-                ) && styles.previewButtonDisabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.previewButtonText}>
-                {bookingLoading ? 'Saving…' : 'Save booking request'}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setRidePreviewVisible(false)}
-              style={({ pressed }) => [styles.previewCancelButton, pressed && styles.pressed]}
-            >
-              <Text style={styles.previewCancelText}>Cancel</Text>
-            </Pressable>
-              </>
-            )}
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -911,6 +565,14 @@ const styles = StyleSheet.create({
   swapDisabled: {
     backgroundColor: colors.greyLight,
   },
+  clearLocationButton: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    backgroundColor: colors.greyLight,
+  },
   section: {
     marginTop: spacing.xl,
   },
@@ -919,27 +581,6 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontSize: 10,
     lineHeight: 15,
-  },
-  searchButton: {
-    minHeight: 50,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.black,
-  },
-  searchButtonDisabled: {
-    backgroundColor: colors.greyLight,
-  },
-  searchButtonTextDisabled: {
-    color: colors.textSecondary,
-  },
-  searchButtonText: {
-    color: colors.white,
-    fontSize: 14,
-    fontWeight: '700',
   },
   quickGrid: {
     flexDirection: 'row',
@@ -956,203 +597,11 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 11,
   },
-  previewScrim: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: spacing.lg,
-    backgroundColor: 'rgba(0,0,0,0.35)',
-  },
-  previewCard: {
-    padding: spacing.lg,
-    borderRadius: radii.lg,
-    backgroundColor: colors.white,
-  },
-  mapPreviewBack: {
-    minHeight: 34,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    marginBottom: spacing.sm,
-  },
-  mapPreviewBackText: {
-    color: colors.black,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  routeMapPreview: {
-    width: '100%',
-    height: 320,
-    overflow: 'hidden',
-    borderRadius: radii.md,
-    backgroundColor: colors.greyLight,
-  },
-  routeMapUnavailable: {
-    padding: spacing.lg,
-    color: colors.textSecondary,
-    textAlign: 'center',
-  },
-  mapPreviewMetrics: {
-    marginTop: spacing.sm,
-    color: colors.black,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  mapRouteChoices: {
-    gap: spacing.xs,
-    paddingTop: spacing.sm,
-  },
-  mapRouteChoice: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.md,
-  },
-  mapRouteChoiceSelected: {
-    borderColor: colors.black,
-    backgroundColor: colors.black,
-  },
-  mapRouteChoiceText: {
-    color: colors.black,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  mapRouteChoiceTextSelected: {
-    color: colors.white,
-  },
-  previewIcon: {
-    width: 42,
-    height: 42,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 21,
-    backgroundColor: colors.greyLight,
-  },
-  previewTitle: {
-    marginTop: spacing.md,
-    color: colors.black,
-    fontSize: 21,
-    fontWeight: '700',
-  },
-  previewSubtitle: {
-    marginTop: 5,
-    color: colors.textSecondary,
-    fontSize: 12,
-  },
-  previewRoute: {
-    marginTop: spacing.lg,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.greyLight,
-  },
-  previewLabel: {
-    color: colors.textSecondary,
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 1,
-  },
-  previewValue: {
-    marginTop: 3,
-    color: colors.black,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  previewDivider: {
-    height: StyleSheet.hairlineWidth,
-    marginVertical: spacing.md,
-    backgroundColor: colors.border,
-  },
-  previewCategory: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.md,
-  },
-  routeSummary: {
-    marginTop: spacing.md,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.greyLight,
-  },
-  routeSummaryText: {
-    marginTop: spacing.xs,
-    color: colors.black,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  viewRouteButton: {
-    alignSelf: 'flex-start',
-    paddingVertical: spacing.xs,
-  },
-  viewRouteText: {
-    color: colors.black,
-    fontSize: 12,
-    fontWeight: '700',
-    textDecorationLine: 'underline',
-  },
-  previewDisclaimer: {
-    marginTop: spacing.md,
-    color: colors.textSecondary,
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  farePanel: {
-    marginTop: spacing.md,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.greyLight,
-  },
-  previewOptions: {
-    gap: spacing.xs,
-    marginTop: spacing.sm,
-  },
-  previewOptionText: {
-    color: colors.textSecondary,
-    fontSize: 12,
-  },
-  fareValue: {
-    marginTop: spacing.xs,
-    color: colors.black,
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  fareDisclaimer: {
-    marginTop: spacing.xs,
-    color: colors.textSecondary,
-    fontSize: 11,
-    lineHeight: 16,
-  },
   bookingError: {
     marginTop: spacing.md,
     color: colors.black,
     fontSize: 12,
     lineHeight: 17,
-  },
-  previewButton: {
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: spacing.lg,
-    borderRadius: radii.md,
-    backgroundColor: colors.black,
-  },
-  previewButtonDisabled: {
-    opacity: 0.45,
-  },
-  previewButtonText: {
-    color: colors.white,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  previewCancelButton: {
-    alignItems: 'center',
-    paddingVertical: spacing.md,
-    marginTop: spacing.xs,
-  },
-  previewCancelText: {
-    color: colors.textSecondary,
-    fontSize: 14,
-    fontWeight: '600',
   },
   pressed: {
     opacity: 0.72,

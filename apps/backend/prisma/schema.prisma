@@ -75,6 +75,7 @@ model User {
   auditLogs            AuditLog[]
   customerBookings     Booking[]             @relation("CustomerBookings")
   driverBookings       Booking[]             @relation("DriverBookings")
+  driverFareActivations BookingFareActivation[] @relation("DriverFareActivations")
   paymentRecords       PaymentRecord[]
   rewardRedemptions    RewardRedemption[]
   titaniumAccounts     TitaniumAccount[]
@@ -346,6 +347,7 @@ model Booking {
   history             BookingStatusHistory[]
   assignments         BookingAssignment[]
   fareEstimate        FareEstimate?
+  fareActivations     BookingFareActivation[]
   paymentRecords      PaymentRecord[]
   platformCommissions PlatformCommission[]
   tripShares          TripShare[]
@@ -438,6 +440,29 @@ model FareBreakdown {
 
   @@index([fareEstimateId])
   @@map("fare_breakdowns")
+}
+
+model BookingFareActivation {
+  id                         String   @id @default(uuid()) @db.Uuid
+  bookingId                  String   @db.Uuid
+  driverId                   String   @db.Uuid
+  nonAcServiceTypeCode       String   @db.VarChar(32)
+  acServiceTypeCode          String   @db.VarChar(32)
+  activationDistanceMeters   Decimal  @db.Decimal(12, 2)
+  totalDistanceMeters        Decimal  @db.Decimal(12, 2)
+  remainingDistanceMeters    Decimal  @db.Decimal(12, 2)
+  originalFareAmount         Decimal  @db.Decimal(10, 2)
+  fareBeforeActivationAmount Decimal  @db.Decimal(10, 2)
+  acRemainingFareAmount      Decimal  @db.Decimal(10, 2)
+  finalFareAmount            Decimal  @db.Decimal(10, 2)
+  fareBreakdown              Json
+  createdAt                  DateTime @default(now())
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  driver  User    @relation("DriverFareActivations", fields: [driverId], references: [id], onDelete: Restrict)
+
+  @@unique([bookingId])
+  @@map("booking_fare_activations")
 }
 
 model PaymentRecord {

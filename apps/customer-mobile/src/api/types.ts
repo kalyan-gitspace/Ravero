@@ -92,8 +92,12 @@ export interface SelectedLocation extends BookingLocation {
 export interface BookingRequest {
   serviceTypeCode:
     | 'AUTO'
-    | 'CAB'
-    | 'TWO_WHEELER'
+    | 'CAB_ECO_NON_AC'
+    | 'CAB_ECO_AC'
+    | 'CAB_PREMIUM_NON_AC'
+    | 'CAB_PREMIUM_AC'
+    | 'CAB_XL_NON_AC'
+    | 'CAB_XL_AC'
     | 'RENTALS'
     | 'PACKAGE'
     | 'SCHEDULE'

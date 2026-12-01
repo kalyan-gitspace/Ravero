@@ -1,6 +1,9 @@
 
 export interface GoogleMapInstance {
-  fitBounds: (bounds: unknown) => void;
+  fitBounds: (
+    bounds: unknown,
+    padding?: number | { top: number; right: number; bottom: number; left: number },
+  ) => void;
   getCenter: () => {
     lat: () => number;
     lng: () => number;

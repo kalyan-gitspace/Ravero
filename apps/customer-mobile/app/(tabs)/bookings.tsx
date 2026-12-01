@@ -41,9 +41,29 @@ function matchesCategoryFilter(booking: CustomerBooking, filter: VehicleCategory
   if (filter === 'All') return true;
   const code = booking.serviceType.code.toUpperCase();
   if (filter === 'Auto') return code === 'AUTO';
-  if (filter === 'Car') return code === 'CAB';
+  if (filter === 'Car') return code === 'CAB' || code.startsWith('CAB_');
   if (filter === 'Rentals') return code === 'RENTALS';
   return false;
+}
+
+function getBookingServiceName(booking: CustomerBooking): string {
+  const code = booking.serviceType.code.toUpperCase();
+  const names: Record<string, string> = {
+    AUTO: 'Auto',
+    CAB_ECO_NON_AC: 'Ravero-Eco Non AC',
+    CAB_ECO_AC: 'Ravero-Eco AC',
+    CAB_PREMIUM_NON_AC: 'Premium Non AC',
+    CAB_PREMIUM_AC: 'Premium AC',
+    CAB_XL_NON_AC: 'Ravero-XL Non AC',
+    CAB_XL_AC: 'Ravero-XL AC',
+    RENTALS: 'Rentals',
+    PACKAGE: 'Package',
+    SCHEDULE: 'Schedule',
+    TRANSPORT: 'Transport',
+    MACHINERY: 'Machinery',
+    OUTSTATION: 'Outstation',
+  };
+  return names[code] ?? (code.startsWith('CAB') ? 'Cab' : 'Ride');
 }
 
 function isCurrentBooking(booking: CustomerBooking): boolean {
@@ -142,6 +162,11 @@ export default function BookingsScreen() {
   const historyRides = categoryFilteredBookings.filter((b) => !isCurrentBooking(b));
 
   const handleBookAgain = (booking: CustomerBooking) => {
+    if (getBookingServiceName(booking) === 'Ride') {
+      setError('This ride category is no longer available. Choose an active service category instead.');
+      return;
+    }
+
     if (booking.pickup.latitude && booking.pickup.longitude) {
       const pickupLoc: SelectedLocation = {
         label: booking.pickup.label,
@@ -167,9 +192,8 @@ export default function BookingsScreen() {
     // Map service code to category name
     const code = booking.serviceType.code.toUpperCase();
     let categoryName = 'Auto';
-    if (code === 'CAB') categoryName = 'Cab';
+    if (code === 'CAB' || code.startsWith('CAB_')) categoryName = 'Cab';
     else if (code === 'RENTALS') categoryName = 'Rentals';
-    else if (code === 'TWO_WHEELER') categoryName = 'Two-wheeler';
 
     router.replace({
       pathname: '/(tabs)',
@@ -324,7 +348,7 @@ export default function BookingsScreen() {
                           <Icon color={colors.black} icon={Car} size={18} />
                         </View>
                         <View>
-                          <Text style={styles.categoryName}>{booking.serviceType.name}</Text>
+                          <Text style={styles.categoryName}>{getBookingServiceName(booking)}</Text>
                           <Text style={styles.bookingDate}>
                             {booking.scheduledAt
                               ? `Scheduled · ${formatDateTime(booking.scheduledAt)}`
@@ -399,7 +423,7 @@ export default function BookingsScreen() {
                             <Icon color={colors.black} icon={Car} size={18} />
                           </View>
                           <View>
-                            <Text style={styles.categoryName}>{booking.serviceType.name}</Text>
+                            <Text style={styles.categoryName}>{getBookingServiceName(booking)}</Text>
                             <Text style={styles.bookingDate}>{formatDateTime(booking.createdAt)}</Text>
                           </View>
                         </View>
@@ -507,7 +531,7 @@ export default function BookingsScreen() {
             <View style={styles.modalHeader}>
               <View>
                 <Text style={styles.modalTitle}>
-                  {detailsModalBooking?.serviceType.name} Request Details
+                  {detailsModalBooking ? getBookingServiceName(detailsModalBooking) : 'Ride'} Request Details
                 </Text>
                 <Text style={styles.modalSubtitle}>
                   Ref: {detailsModalBooking?.id.slice(0, 8).toUpperCase()}
@@ -606,7 +630,7 @@ export default function BookingsScreen() {
               <View>
                 <Text style={styles.modalTitle}>Rate your ride</Text>
                 <Text style={styles.modalSubtitle}>
-                  {ratingModalBooking?.serviceType.name} · {ratingModalBooking?.id.slice(0, 8).toUpperCase()}
+                  {ratingModalBooking ? getBookingServiceName(ratingModalBooking) : 'Ride'} · {ratingModalBooking?.id.slice(0, 8).toUpperCase()}
                 </Text>
               </View>
               <Pressable

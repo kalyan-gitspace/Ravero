@@ -46,6 +46,10 @@ const rideStatusSchema = z.object({
   status: z.enum(['DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'TRIP_STARTED', 'TRIP_COMPLETED', 'CANCELLED']),
 });
 
+const acActivationSchema = z.object({
+  distanceTravelledMeters: z.number().int().min(0).max(10_000_000),
+});
+
 function requireDriverId(request: Request): string {
   const auth = request.driverAuth;
   if (!auth) {
@@ -149,6 +153,16 @@ export function createDriverRouter(
       status,
     );
     response.json({ success: true, data: { ride } });
+  });
+
+  router.post('/rides/:bookingId/ac-activation', validateBody(acActivationSchema), async (request, response) => {
+    const { distanceTravelledMeters } = request.body as z.infer<typeof acActivationSchema>;
+    const activation = await driverService.activateAirConditioning(
+      requireDriverId(request),
+      requireRouteId(request.params.bookingId, 'bookingId'),
+      distanceTravelledMeters,
+    );
+    response.json({ success: true, data: { activation } });
   });
 
   router.get('/rides', async (request, response) => {

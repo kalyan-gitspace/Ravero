@@ -69,11 +69,14 @@ function toBookingRecord(booking: BookingWithRelations): BookingRecord {
       estimatedDurationSeconds: booking.fareEstimate.estimatedDurationSeconds,
       estimatedDurationMinutes: booking.fareEstimate.estimatedDurationSeconds / 60,
       baseAmount: Number(booking.fareEstimate.baseFare),
-      distanceAmount: Number(booking.fareEstimate.distanceFare),
+      distanceAmount: Math.max(
+        0,
+        Number(paymentRecord.amount) - Number(booking.fareEstimate.baseFare),
+      ),
       timeAmount: Number(booking.fareEstimate.timeFare),
       platformFeeAmount: 0,
       driverCommissionAmount: 0,
-      totalAmount: Number(booking.fareEstimate.totalAmount),
+      totalAmount: Number(paymentRecord.amount),
       roundingPolicy: 'NEAREST_PAISE_HALF_UP_FINAL_TOTAL',
       distanceBreakdown: booking.fareEstimate.breakdowns.map((breakdown) => ({
         label: breakdown.label,
