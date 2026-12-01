@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  areSameRideCoordinates,
   createRideBookingRequest,
   estimateSelectedRoute,
   isSupportedRideCategory,
   loadRidePreview,
+  SAME_LOCATION_ERROR,
   selectShortestValidRoute,
 } from '../src/booking/ridePreview.ts';
 import { createMapRouteRequest } from '../src/maps/routeRequest.ts';
@@ -101,6 +103,74 @@ test('booking requests preserve full location details for the supported ride cat
     stops,
     scheduledAt: '2026-11-25T10:00:00.000Z',
   });
+});
+
+test('same locations are detected by normalized coordinates rather than address text', () => {
+  assert.equal(
+    areSameRideCoordinates(
+      { latitude: 17.36160000001, longitude: 78.47470000001 },
+      { latitude: 17.36160000002, longitude: 78.47470000002 },
+    ),
+    true,
+  );
+  assert.equal(
+    areSameRideCoordinates(
+      { latitude: 17.3616, longitude: 78.4747 },
+      { latitude: 17.361603, longitude: 78.4747 },
+    ),
+    false,
+  );
+  assert.equal(
+    areSameRideCoordinates(
+      { latitude: 91, longitude: 78.4747 },
+      { latitude: 91, longitude: 78.4747 },
+    ),
+    false,
+  );
+});
+
+test('same-coordinate pickup and destination block request creation, routing, and fare estimation', async () => {
+  const sameLocationRequest = {
+    ...request,
+    pickup: { ...request.pickup, label: 'Pickup name' },
+    dropoff: {
+      ...request.dropoff,
+      label: 'Different destination name',
+      latitude: request.pickup.latitude,
+      longitude: request.pickup.longitude,
+    },
+  };
+  let apiCalls = 0;
+  const api = {
+    async computeRoute() {
+      apiCalls += 1;
+      return routes;
+    },
+    async estimateBooking() {
+      apiCalls += 1;
+      return estimate;
+    },
+  };
+
+  assert.equal(
+    createRideBookingRequest(
+      'AUTO',
+      sameLocationRequest.pickup,
+      sameLocationRequest.dropoff,
+      [],
+    ),
+    null,
+  );
+  await assert.rejects(
+    estimateSelectedRoute(api, sameLocationRequest, routes[0]),
+    { message: SAME_LOCATION_ERROR },
+  );
+  const result = await loadRidePreview(api, sameLocationRequest);
+
+  assert.equal(result.ok, false);
+  assert.equal(result.step, 'route');
+  assert.equal(result.error.message, SAME_LOCATION_ERROR);
+  assert.equal(apiCalls, 0);
 });
 
 test('map route requests strip location metadata rejected by the strict backend schema', () => {

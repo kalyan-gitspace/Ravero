@@ -7,7 +7,7 @@ import {
   Clock3,
   QrCode,
 } from 'lucide-react-native';
-import { BlurTargetView, BlurView } from 'expo-blur';
+import { BlurTargetView } from 'expo-blur';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
@@ -35,8 +35,10 @@ import { useLocationSelection } from '../components/location/LocationSelectionCo
 import { customerApi } from '../src/api/client';
 import type { BookingEstimate, BookingLocation, MapRoute, SelectedLocation } from '../src/api/types';
 import {
+  areSameRideCoordinates,
   createRideBookingRequest,
   isSupportedRideCategory,
+  SAME_LOCATION_ERROR,
   selectShortestValidRoute,
 } from '../src/booking/ridePreview';
 import {
@@ -52,6 +54,87 @@ type RideProduct = {
   detail: string;
   image: ImageSourcePropType;
 };
+
+type SheetSnapPosition = 'expanded' | 'middle' | 'collapsed';
+
+const RIDE_GLASS = {
+  blurIntensity: 20,
+  surface: 'rgba(255,255,255,0.06)',
+  calendarSurface: '#F7F7F7',
+  shadowColor: '#000000',
+  shadowOpacity: 0.42,
+  shadowRadius: 24,
+  shadowOffsetY: 8,
+  elevation: 8,
+  innerHighlightOpacity: 0.38,
+  innerDarkShadowOpacity: 0.1,
+  innerShadowRadius: 5,
+  innerEdgeSize: 2,
+  breakdownBackground: '#456B93',
+  breakdownPressed: '#557A9F',
+} as const;
+
+const SHEET_DRAG = {
+  minimumVisibleCategoryHeight: 72,
+  velocityThreshold: 550,
+  damping: 26,
+  stiffness: 280,
+} as const;
+
+const SHEET_HEADER_HEIGHT_FALLBACK = 64;
+
+const TOP_CONTROL_SHADOW = {
+  shadowColor: RIDE_GLASS.shadowColor,
+  shadowOffset: { width: 0, height: 7 },
+  shadowOpacity: 0.36,
+  shadowRadius: 20,
+  elevation: 6,
+} as const;
+
+const RIDE_BUTTON_SHADOW = {
+  shadowColor: RIDE_GLASS.shadowColor,
+  shadowOffset: { width: 0, height: RIDE_GLASS.shadowOffsetY },
+  shadowOpacity: RIDE_GLASS.shadowOpacity,
+  shadowRadius: RIDE_GLASS.shadowRadius,
+  elevation: RIDE_GLASS.elevation,
+} as const;
+
+const RIDE_GLASS_SURFACE = {
+  backgroundColor: RIDE_GLASS.surface,
+  ...TOP_CONTROL_SHADOW,
+} as const;
+
+const NAVBAR_GLASS_SURFACE = {
+  backgroundColor: RIDE_GLASS.surface,
+  ...RIDE_BUTTON_SHADOW,
+} as const;
+
+function calculateCollapsedSheetTop(
+  viewportHeight: number,
+  footerHeight: number,
+  sheetHeaderHeight: number,
+  categoryCardHeight: number,
+  expandedTop: number,
+) {
+  const visibleCategoryArea =
+    Math.max(SHEET_DRAG.minimumVisibleCategoryHeight, categoryCardHeight) + spacing.sm;
+  return Math.max(
+    expandedTop,
+    viewportHeight - footerHeight - sheetHeaderHeight - visibleCategoryArea,
+  );
+}
+
+function calculateMiddleSheetTop(
+  viewportHeight: number,
+  topInset: number,
+  bottomInset: number,
+  expandedTop: number,
+  collapsedTop: number,
+) {
+  const availableHeight = Math.max(0, viewportHeight - topInset - bottomInset);
+  const initialTop = topInset + availableHeight * 0.5;
+  return Math.min(collapsedTop, Math.max(expandedTop, initialTop));
+}
 
 const rideProducts: RideProduct[] = [
   {
@@ -212,10 +295,45 @@ function locationValue(location: SelectedLocation | null): string {
   return shortAddress ? `${name} · ${shortAddress}` : name;
 }
 
+function NativeGlassDepthOverlay({ borderRadius }: { borderRadius: number }) {
+  if (Platform.OS === 'web') return null;
+
+  return (
+    <View
+      pointerEvents="none"
+      style={[
+        StyleSheet.absoluteFill,
+        styles.nativeGlassDepthOverlay,
+        { borderRadius },
+      ]}
+    >
+      <View style={styles.nativeGlassHighlight} />
+      <View style={styles.nativeGlassInnerShadow} />
+    </View>
+  );
+}
+
 export default function RoutePreviewScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
+  const initialEstimatedFooterHeight =
+    Math.max(insets.bottom, spacing.sm) + spacing.sm * 2 + 42 + 48;
+  const initialExpandedTop = insets.top + spacing.xs * 2 + 48;
+  const initialCollapsedTop = calculateCollapsedSheetTop(
+    height,
+    initialEstimatedFooterHeight,
+    SHEET_HEADER_HEIGHT_FALLBACK,
+    SHEET_DRAG.minimumVisibleCategoryHeight,
+    initialExpandedTop,
+  );
+  const calculatedInitialSheetTop = calculateMiddleSheetTop(
+    height,
+    insets.top,
+    insets.bottom,
+    initialExpandedTop,
+    initialCollapsedTop,
+  );
   const params = useLocalSearchParams<{
     category?: string;
     stops?: string;
@@ -243,25 +361,37 @@ export default function RoutePreviewScreen() {
   const [bookingLoading, setBookingLoading] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [breakdownProductCode, setBreakdownProductCode] = useState<RideServiceTypeCode | null>(null);
-  const [headerHeight, setHeaderHeight] = useState(0);
-  const [sheetTop] = useState(() => new Animated.Value(height * 0.35));
+  const [frameHeight, setFrameHeight] = useState(0);
+  const [locationHeaderHeight, setLocationHeaderHeight] = useState(0);
+  const [sheetHeaderHeight, setSheetHeaderHeight] = useState(0);
+  const [bookingFooterHeight, setBookingFooterHeight] = useState(0);
+  const [categoryCardHeight, setCategoryCardHeight] = useState(0);
+  const [sheetTop] = useState(() => new Animated.Value(calculatedInitialSheetTop));
   const [pageViewportWidth, setPageViewportWidth] = useState(0);
+  const mapBlurTarget = useRef<ComponentRef<typeof View>>(null);
   const footerBlurTarget = useRef<ComponentRef<typeof View>>(null);
   const bookingInFlight = useRef(false);
   const idempotencyKey = useRef<string | null>(null);
   const routeRequestId = useRef(0);
   const fareRequestId = useRef(0);
-  const sheetTopRef = useRef(height * 0.35);
+  const sheetTopRef = useRef(calculatedInitialSheetTop);
   const sheetTouch = useRef<{
     startY: number;
     startTop: number;
     lastY: number;
     lastTime: number;
     velocity: number;
+    hasMoved: boolean;
   } | null>(null);
   const sheetPointerActive = useRef(false);
-  const expandedRef = useRef(false);
-  const snapPoints = useRef({ expanded: 0, collapsed: height * 0.35 });
+  const sheetPointerId = useRef<number | null>(null);
+  const sheetSnapPosition = useRef<SheetSnapPosition>('middle');
+  const hasUserDraggedSheet = useRef(false);
+  const snapPoints = useRef({
+    expanded: initialExpandedTop,
+    middle: calculatedInitialSheetTop,
+    collapsed: initialCollapsedTop,
+  });
   const fareRefreshKey = useRef<string | null>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const scrollOffset = useRef(0);
@@ -272,14 +402,21 @@ export default function RoutePreviewScreen() {
   const dropLatitude = drop?.latitude;
   const dropLongitude = drop?.longitude;
   const routeKey = `${pickupLatitude ?? ''}:${pickupLongitude ?? ''}>${dropLatitude ?? ''}:${dropLongitude ?? ''}`;
-  const hasBothLocations = hasValidCoordinates(pickup) && hasValidCoordinates(drop);
-  const selectedRoute = routeSnapshot?.key === routeKey ? routeSnapshot.route : null;
+  const hasValidLocations = hasValidCoordinates(pickup) && hasValidCoordinates(drop);
+  const sameLocation = Boolean(
+    hasValidLocations && pickup && drop && areSameRideCoordinates(pickup, drop),
+  );
+  const hasBothLocations = hasValidLocations && !sameLocation;
+  const selectedRoute =
+    hasBothLocations && routeSnapshot?.key === routeKey ? routeSnapshot.route : null;
   const routeLoading = hasBothLocations && routeSnapshot?.key !== routeKey;
-  const routeError = !hasBothLocations
-    ? 'Choose both a pickup and destination to preview a route.'
-    : routeSnapshot?.key === routeKey
-      ? routeSnapshot.error
-      : null;
+  const routeError = sameLocation
+    ? SAME_LOCATION_ERROR
+    : !hasValidLocations
+      ? 'Choose both a pickup and destination to preview a route.'
+      : routeSnapshot?.key === routeKey
+        ? routeSnapshot.error
+        : null;
   const bookingRequest = useMemo(
     () =>
       pickup && drop
@@ -312,8 +449,16 @@ export default function RoutePreviewScreen() {
       fareSnapshotIsCurrent,
   );
   const footerBottomPadding = Math.max(insets.bottom, spacing.sm);
-  const footerHeight = footerBottomPadding + spacing.sm * 2 + 42 + 48;
-  const collapsedSheetTop = headerHeight + Math.max(0, height - headerHeight) * 0.35;
+  const estimatedFooterHeight = footerBottomPadding + spacing.sm * 2 + 42 + 48;
+  const footerHeight = bookingFooterHeight || estimatedFooterHeight;
+  const viewportHeight = frameHeight || height;
+  const collapsedSheetTop = calculateCollapsedSheetTop(
+    viewportHeight,
+    footerHeight,
+    sheetHeaderHeight,
+    categoryCardHeight,
+    locationHeaderHeight,
+  );
   const breakdownProduct = breakdownProductCode
     ? rideProducts.find((product) => product.code === breakdownProductCode) ?? null
     : null;
@@ -338,6 +483,7 @@ export default function RoutePreviewScreen() {
       lastY: pageY,
       lastTime: Date.now(),
       velocity: 0,
+      hasMoved: false,
     };
   };
 
@@ -345,6 +491,12 @@ export default function RoutePreviewScreen() {
     const touch = sheetTouch.current;
     if (!touch) return;
     const now = Date.now();
+    if (!touch.hasMoved && Math.abs(pageY - touch.startY) < 3) {
+      touch.lastY = pageY;
+      touch.lastTime = now;
+      return;
+    }
+    touch.hasMoved = true;
     const elapsed = Math.max(1, now - touch.lastTime);
     touch.velocity = ((pageY - touch.lastY) / elapsed) * 1000;
     touch.lastY = pageY;
@@ -362,19 +514,37 @@ export default function RoutePreviewScreen() {
     const touch = sheetTouch.current;
     if (!touch) return;
     sheetTouch.current = null;
-    const { expanded, collapsed } = snapPoints.current;
-    const middle = (expanded + collapsed) / 2;
-    const shouldExpand =
-      touch.velocity < -550 ||
-      (Math.abs(touch.velocity) <= 550 && sheetTopRef.current < middle);
-    const target = shouldExpand ? expanded : collapsed;
-    expandedRef.current = shouldExpand;
+    if (!touch.hasMoved) return;
+    hasUserDraggedSheet.current = true;
+    const points: { position: SheetSnapPosition; top: number }[] = [
+      { position: 'expanded', top: snapPoints.current.expanded },
+      { position: 'middle', top: snapPoints.current.middle },
+      { position: 'collapsed', top: snapPoints.current.collapsed },
+    ];
+    const nearestIndex = (top: number) =>
+      points.reduce(
+        (nearest, point, index) =>
+          Math.abs(point.top - top) < Math.abs(points[nearest].top - top)
+            ? index
+            : nearest,
+        0,
+      );
+    const startIndex = nearestIndex(touch.startTop);
+    let targetIndex = nearestIndex(sheetTopRef.current);
+    if (touch.velocity < -SHEET_DRAG.velocityThreshold) {
+      targetIndex = Math.max(0, startIndex - 1);
+    } else if (touch.velocity > SHEET_DRAG.velocityThreshold) {
+      targetIndex = Math.min(points.length - 1, startIndex + 1);
+    }
+    const targetPoint = points[targetIndex];
+    sheetSnapPosition.current = targetPoint.position;
+    const target = targetPoint.top;
     sheetTopRef.current = target;
     Animated.spring(sheetTop, {
       toValue: target,
       useNativeDriver: false,
-      damping: 26,
-      stiffness: 280,
+      damping: SHEET_DRAG.damping,
+      stiffness: SHEET_DRAG.stiffness,
       overshootClamping: true,
     }).start();
   };
@@ -388,29 +558,89 @@ export default function RoutePreviewScreen() {
   const handleSheetTouchEnd = () => finishSheetDrag();
   const handleSheetPointerDown = (event: PointerEvent) => {
     const pointerType = event.nativeEvent.pointerType;
-    if (pointerType !== 'mouse' && pointerType !== 'pen') return;
+    if (
+      (pointerType !== 'mouse' && pointerType !== 'pen') ||
+      event.nativeEvent.button !== 0
+    ) {
+      return;
+    }
     sheetPointerActive.current = true;
+    sheetPointerId.current = event.nativeEvent.pointerId;
     event.preventDefault();
+    if (
+      typeof HTMLElement !== 'undefined' &&
+      event.currentTarget instanceof HTMLElement
+    ) {
+      event.currentTarget.setPointerCapture(event.nativeEvent.pointerId);
+    }
     startSheetDrag(event.nativeEvent.pageY);
   };
   const handleSheetPointerMove = (event: PointerEvent) => {
-    if (sheetPointerActive.current) moveSheetDrag(event.nativeEvent.pageY);
+    if (
+      sheetPointerActive.current &&
+      sheetPointerId.current === event.nativeEvent.pointerId
+    ) {
+      moveSheetDrag(event.nativeEvent.pageY);
+    }
   };
-  const handleSheetPointerEnd = () => {
-    if (!sheetPointerActive.current) return;
+  const handleSheetPointerEnd = (event: PointerEvent) => {
+    if (
+      !sheetPointerActive.current ||
+      sheetPointerId.current !== event.nativeEvent.pointerId
+    ) {
+      return;
+    }
     sheetPointerActive.current = false;
+    sheetPointerId.current = null;
+    if (
+      typeof HTMLElement !== 'undefined' &&
+      event.currentTarget instanceof HTMLElement &&
+      event.currentTarget.hasPointerCapture(event.nativeEvent.pointerId)
+    ) {
+      event.currentTarget.releasePointerCapture(event.nativeEvent.pointerId);
+    }
     finishSheetDrag();
   };
 
   useEffect(() => {
-    if (headerHeight <= 0) return;
-    const expanded = headerHeight;
-    const collapsed = headerHeight + Math.max(0, height - headerHeight) * 0.35;
-    snapPoints.current = { expanded, collapsed };
-    const target = expandedRef.current ? expanded : collapsed;
+    if (
+      frameHeight <= 0 ||
+      locationHeaderHeight <= 0 ||
+      sheetHeaderHeight <= 0
+    ) {
+      return;
+    }
+    const expanded = locationHeaderHeight;
+    const collapsed = calculateCollapsedSheetTop(
+      frameHeight,
+      footerHeight,
+      sheetHeaderHeight,
+      categoryCardHeight,
+      expanded,
+    );
+    const middle = calculateMiddleSheetTop(
+      frameHeight,
+      insets.top,
+      insets.bottom,
+      expanded,
+      collapsed,
+    );
+    snapPoints.current = { expanded, middle, collapsed };
+    const target = hasUserDraggedSheet.current
+      ? snapPoints.current[sheetSnapPosition.current]
+      : middle;
     sheetTopRef.current = target;
     sheetTop.setValue(target);
-  }, [headerHeight, height, sheetTop]);
+  }, [
+    categoryCardHeight,
+    footerHeight,
+    frameHeight,
+    locationHeaderHeight,
+    insets.bottom,
+    insets.top,
+    sheetHeaderHeight,
+    sheetTop,
+  ]);
 
   useEffect(() => {
     if (isRideCategory(params.category)) selectCategory(params.category);
@@ -582,6 +812,7 @@ export default function RoutePreviewScreen() {
   };
 
   const handleCreateBooking = async () => {
+    if (pickup && drop && areSameRideCoordinates(pickup, drop)) return;
     if (
       !hasBothLocations ||
       !pickup ||
@@ -666,11 +897,19 @@ export default function RoutePreviewScreen() {
 
   return (
     <View style={styles.screen}>
-      <View style={[styles.mobileFrame, Platform.OS === 'web' && styles.webFrame]}>
+      <View
+        onLayout={(event) => {
+          const nextHeight = event.nativeEvent.layout.height;
+          setFrameHeight((current) => current === nextHeight ? current : nextHeight);
+        }}
+        style={[styles.mobileFrame, Platform.OS === 'web' && styles.webFrame]}
+      >
         <View
           onLayout={(event) => {
             const nextHeight = event.nativeEvent.layout.height;
-            setHeaderHeight((current) => current === nextHeight ? current : nextHeight);
+            setLocationHeaderHeight((current) =>
+              current === nextHeight ? current : nextHeight,
+            );
           }}
           style={[styles.locationHeaderWrap, { paddingTop: insets.top + spacing.xs }]}
         >
@@ -678,59 +917,93 @@ export default function RoutePreviewScreen() {
             <Pressable
               accessibilityLabel="Back to Home and clear locations"
               accessibilityRole="button"
+              nativeID="ride-back-control"
               onPress={handleBackToHome}
-              style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+              style={styles.backButton}
             >
-              <BlurView intensity={24} pointerEvents="none" tint="light" style={StyleSheet.absoluteFill} />
-              <Icon color={colors.black} icon={ArrowLeft} size={19} />
+              <LiquidGlassLayer
+                blurTarget={mapBlurTarget}
+                borderRadius={24}
+                intensity={RIDE_GLASS.blurIntensity}
+                nativeID="ride-back-glass"
+              />
+              <View pointerEvents="none" style={styles.glassForeground}>
+                <Icon color={colors.black} icon={ArrowLeft} size={19} />
+              </View>
             </Pressable>
             <Pressable
               accessibilityLabel={`Edit pickup: ${locationValue(pickup)}`}
               accessibilityRole="button"
+              nativeID="ride-pickup-control"
               onPress={() => openLocationPicker('pickup')}
-              style={({ pressed }) => [styles.locationGlass, pressed && styles.pressed]}
+              style={styles.locationGlass}
             >
-              <BlurView intensity={24} pointerEvents="none" tint="light" style={StyleSheet.absoluteFill} />
-              <Text style={styles.locationCaption}>PICKUP</Text>
-              <Text ellipsizeMode="tail" numberOfLines={1} style={styles.locationValue}>
-                {locationValue(pickup)}
-              </Text>
+              <LiquidGlassLayer
+                blurTarget={mapBlurTarget}
+                borderRadius={12}
+                intensity={RIDE_GLASS.blurIntensity}
+                nativeID="ride-pickup-glass"
+              />
+              <View pointerEvents="none" style={styles.glassForeground}>
+                <Text style={styles.locationCaption}>PICKUP</Text>
+                <Text ellipsizeMode="tail" numberOfLines={1} style={styles.locationValue}>
+                  {locationValue(pickup)}
+                </Text>
+              </View>
             </Pressable>
             <Pressable
               accessibilityLabel={`Edit destination: ${locationValue(drop)}`}
               accessibilityRole="button"
+              nativeID="ride-destination-control"
               onPress={() => openLocationPicker('drop')}
-              style={({ pressed }) => [styles.locationGlass, pressed && styles.pressed]}
+              style={styles.locationGlass}
             >
-              <BlurView intensity={24} pointerEvents="none" tint="light" style={StyleSheet.absoluteFill} />
-              <Text style={styles.locationCaption}>DESTINATION</Text>
-              <Text ellipsizeMode="tail" numberOfLines={1} style={styles.locationValue}>
-                {locationValue(drop)}
-              </Text>
+              <LiquidGlassLayer
+                blurTarget={mapBlurTarget}
+                borderRadius={12}
+                intensity={RIDE_GLASS.blurIntensity}
+                nativeID="ride-destination-glass"
+              />
+              <View pointerEvents="none" style={styles.glassForeground}>
+                <Text style={styles.locationCaption}>DESTINATION</Text>
+                <Text ellipsizeMode="tail" numberOfLines={1} style={styles.locationValue}>
+                  {locationValue(drop)}
+                </Text>
+              </View>
             </Pressable>
             <Pressable
               accessibilityLabel="Swap pickup and destination"
               accessibilityRole="button"
               accessibilityState={{ disabled: !pickup && !drop }}
               disabled={!pickup && !drop}
+              nativeID="ride-swap-control"
               onPress={() => {
                 idempotencyKey.current = null;
                 setBookingError(null);
                 swapLocations();
               }}
-              style={({ pressed }) => [
+              style={[
                 styles.swapButton,
                 !pickup && !drop && styles.swapButtonDisabled,
-                pressed && styles.pressed,
               ]}
             >
-              <BlurView intensity={24} pointerEvents="none" tint="light" style={StyleSheet.absoluteFill} />
-              <Icon color={colors.black} icon={ArrowLeftRight} size={16} />
+              <LiquidGlassLayer
+                blurTarget={mapBlurTarget}
+                borderRadius={21}
+                intensity={RIDE_GLASS.blurIntensity}
+                nativeID="ride-swap-glass"
+              />
+              <View pointerEvents="none" style={styles.glassForeground}>
+                <Icon color={colors.black} icon={ArrowLeftRight} size={16} />
+              </View>
             </Pressable>
           </View>
         </View>
 
-        <View style={[styles.mapArea, { height: collapsedSheetTop }]}>
+        <BlurTargetView
+          ref={mapBlurTarget}
+          style={[styles.mapArea, { height: collapsedSheetTop }]}
+        >
           {hasBothLocations && selectedRoute && pickup && drop ? (
             <RouteMap
               destination={drop}
@@ -748,19 +1021,26 @@ export default function RoutePreviewScreen() {
               )}
             </View>
           )}
-        </View>
+        </BlurTargetView>
 
         <Animated.View style={[styles.sheet, { top: sheetTop }]}>
           <BlurTargetView ref={footerBlurTarget} style={styles.sheetBackground}>
             <View
               onPointerCancel={handleSheetPointerEnd}
               onPointerDown={handleSheetPointerDown}
+              onLostPointerCapture={handleSheetPointerEnd}
               onPointerMove={handleSheetPointerMove}
               onPointerUp={handleSheetPointerEnd}
               onTouchCancel={handleSheetTouchEnd}
               onTouchEnd={handleSheetTouchEnd}
               onTouchMove={handleSheetTouchMove}
               onTouchStart={handleSheetTouchStart}
+              onLayout={(event) => {
+                const nextHeight = event.nativeEvent.layout.height;
+                setSheetHeaderHeight((current) =>
+                  current === nextHeight ? current : nextHeight,
+                );
+              }}
               style={styles.sheetHeader}
             >
               <View style={styles.dragHandleArea}>
@@ -783,16 +1063,6 @@ export default function RoutePreviewScreen() {
                     <Text style={styles.scheduledTagText}>Scheduled</Text>
                   </View>
                 ) : null}
-              </View>
-              <View style={styles.tripDetails}>
-                <Text style={styles.tripDetail}>
-                  <Text style={styles.tripDetailLabel}>FROM </Text>
-                  {pickup?.address.trim() || pickup?.label || 'Choose pickup'}
-                </Text>
-                <Text style={styles.tripDetail}>
-                  <Text style={styles.tripDetailLabel}>TO </Text>
-                  {drop?.address.trim() || drop?.label || 'Choose destination'}
-                </Text>
               </View>
             </View>
           <ScrollView
@@ -840,7 +1110,7 @@ export default function RoutePreviewScreen() {
               >
                 <View style={[styles.pageColumn, { width: pageViewportWidth }]}>
                 <View accessibilityRole="radiogroup" style={styles.productList}>
-                  {rideProducts.map((product) => {
+                  {rideProducts.map((product, index) => {
                     const isSelected = selectedServiceTypeCode === product.code;
                     const supported = isSupportedRideCategory(product.code);
                     const productEstimate = estimates[product.code];
@@ -855,6 +1125,16 @@ export default function RoutePreviewScreen() {
                     return (
                       <View
                         key={product.code}
+                        onLayout={
+                          index === 0
+                            ? (event) => {
+                                const nextHeight = event.nativeEvent.layout.height;
+                                setCategoryCardHeight((current) =>
+                                  current === nextHeight ? current : nextHeight,
+                                );
+                              }
+                            : undefined
+                        }
                         style={[
                           styles.productCard,
                           isSelected && styles.productCardSelected,
@@ -871,10 +1151,7 @@ export default function RoutePreviewScreen() {
                             idempotencyKey.current = null;
                             setBookingError(null);
                           }}
-                          style={({ pressed }) => [
-                            styles.productCardMain,
-                            pressed && styles.pressed,
-                          ]}
+                          style={styles.productCardMain}
                         >
                           <View style={styles.vehicleImageFrame}>
                             <Image source={product.image} resizeMode="contain" style={styles.vehicleImage} />
@@ -901,17 +1178,21 @@ export default function RoutePreviewScreen() {
                                 {isSelected ? <Icon color={colors.white} icon={Check} size={12} /> : null}
                               </View>
                             </View>
+                            {productEstimate ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                nativeID="ride-breakdown-button"
+                                onPress={() => openBreakdown(product.code)}
+                                style={({ pressed }) => [
+                                  styles.breakdownButton,
+                                  pressed && styles.breakdownPressed,
+                                ]}
+                              >
+                                <Text style={styles.breakdownButtonText}>View price breakup</Text>
+                              </Pressable>
+                            ) : null}
                           </View>
                         </Pressable>
-                        {productEstimate ? (
-                          <Pressable
-                            accessibilityRole="button"
-                            onPress={() => openBreakdown(product.code)}
-                            style={styles.breakdownButton}
-                          >
-                            <Text style={styles.breakdownButtonText}>View price breakup</Text>
-                          </Pressable>
-                        ) : null}
                       </View>
                     );
                   })}
@@ -990,16 +1271,32 @@ export default function RoutePreviewScreen() {
           </BlurTargetView>
           <View
             pointerEvents="box-none"
+            onLayout={(event) => {
+              const nextHeight = event.nativeEvent.layout.height;
+              setBookingFooterHeight((current) =>
+                current === nextHeight ? current : nextHeight,
+              );
+            }}
             style={[styles.bookingFooter, { paddingBottom: footerBottomPadding }]}
           >
             <View style={styles.footerFirstRow}>
               <Pressable
                 accessibilityRole="button"
+                nativeID="ride-cash-control"
                 onPress={() => router.push({ pathname: '/payment', params: { returnTo: 'ride-selection' } })}
-                style={({ pressed }) => [styles.footerOption, pressed && styles.pressed]}
+                style={styles.footerOption}
               >
-                <LiquidGlassLayer blurTarget={footerBlurTarget} />
-                <View pointerEvents="none" style={styles.footerOptionContent}>
+                <LiquidGlassLayer
+                  blurTarget={footerBlurTarget}
+                  borderRadius={radii.md}
+                  intensity={RIDE_GLASS.blurIntensity}
+                  nativeID="ride-cash-glass"
+                />
+                <NativeGlassDepthOverlay borderRadius={radii.md} />
+                <View
+                  pointerEvents="none"
+                  style={[styles.footerOptionContent, styles.glassForeground]}
+                >
                   <Icon
                     color={colors.black}
                     icon={paymentMethod === 'CASH' ? Banknote : QrCode}
@@ -1010,40 +1307,55 @@ export default function RoutePreviewScreen() {
               </Pressable>
               <Pressable
                 accessibilityRole="button"
+                nativeID="ride-points-control"
                 onPress={() => router.push('/titanium-points')}
-                style={({ pressed }) => [styles.footerOption, pressed && styles.pressed]}
+                style={styles.footerOption}
               >
-                <LiquidGlassLayer blurTarget={footerBlurTarget} />
-                <Text pointerEvents="none" style={styles.footerOptionText}>Titanium Points</Text>
+                <LiquidGlassLayer
+                  blurTarget={footerBlurTarget}
+                  borderRadius={radii.md}
+                  intensity={RIDE_GLASS.blurIntensity}
+                  nativeID="ride-points-glass"
+                />
+                <NativeGlassDepthOverlay borderRadius={radii.md} />
+                <View pointerEvents="none" style={styles.glassForeground}>
+                  <Text style={styles.footerOptionText}>Titanium Points</Text>
+                </View>
               </Pressable>
             </View>
             <View style={styles.footerSecondRow}>
               <Pressable
                 accessibilityLabel="Schedule ride"
                 accessibilityRole="button"
+                nativeID="ride-calendar-control"
                 onPress={openSchedule}
-                style={({ pressed }) => [styles.scheduleButton, pressed && styles.pressed]}
+                style={styles.scheduleButton}
               >
-                <LiquidGlassLayer blurTarget={footerBlurTarget} />
-                <Icon color={colors.black} icon={CalendarDays} size={20} />
+                <View pointerEvents="none" style={styles.glassForeground}>
+                  <Icon color={colors.black} icon={CalendarDays} size={20} />
+                </View>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
                 disabled={bookingDisabled}
+                nativeID={
+                  bookingDisabled
+                    ? 'ride-book-control-disabled'
+                    : 'ride-book-control'
+                }
                 onPress={() => void handleCreateBooking()}
-                style={({ pressed }) => [
+                style={[
                   styles.bookButton,
                   bookingDisabled && styles.bookButtonDisabled,
-                  pressed && !bookingDisabled && styles.pressed,
                 ]}
               >
-                <LiquidGlassLayer blurTarget={footerBlurTarget} />
-                <View pointerEvents="none" style={styles.bookButtonTint} />
-                {bookingLoading ? (
-                  <ActivityIndicator color={colors.white} size="small" />
-                ) : (
-                  <Text style={styles.bookButtonText}>{bookingLabel}</Text>
-                )}
+                <View pointerEvents="none" style={styles.glassForeground}>
+                  {bookingLoading ? (
+                    <ActivityIndicator color={colors.white} size="small" />
+                  ) : (
+                    <Text style={styles.bookButtonText}>{bookingLabel}</Text>
+                  )}
+                </View>
               </Pressable>
             </View>
           </View>
@@ -1112,11 +1424,39 @@ const styles = StyleSheet.create({
     height: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.92)',
+    ...RIDE_GLASS_SURFACE,
     borderRadius: 24,
-    backgroundColor: 'rgba(238,242,247,0.45)',
     overflow: 'hidden',
+  },
+  glassForeground: {
+    position: 'relative',
+    zIndex: 2,
+  },
+  nativeGlassDepthOverlay: {
+    zIndex: 1,
+    overflow: 'hidden',
+  },
+  nativeGlassHighlight: {
+    position: 'absolute',
+    top: 1,
+    right: 7,
+    left: 7,
+    height: RIDE_GLASS.innerEdgeSize,
+    borderRadius: RIDE_GLASS.innerShadowRadius,
+    backgroundColor: `rgba(255,255,255,${RIDE_GLASS.innerHighlightOpacity})`,
+  },
+  nativeGlassInnerShadow: {
+    position: 'absolute',
+    right: 7,
+    bottom: 1,
+    left: 7,
+    height: RIDE_GLASS.innerEdgeSize,
+    borderRadius: RIDE_GLASS.innerShadowRadius,
+    backgroundColor: `rgba(0,0,0,${RIDE_GLASS.innerDarkShadowOpacity})`,
+    shadowColor: RIDE_GLASS.shadowColor,
+    shadowOffset: { width: 0, height: -1 },
+    shadowOpacity: RIDE_GLASS.innerDarkShadowOpacity,
+    shadowRadius: RIDE_GLASS.innerShadowRadius,
   },
   locationGlass: {
     position: 'relative',
@@ -1127,10 +1467,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.92)',
+    ...RIDE_GLASS_SURFACE,
     borderRadius: 12,
-    backgroundColor: 'rgba(238,242,247,0.45)',
   },
   locationCaption: {
     color: colors.textSecondary,
@@ -1153,14 +1491,12 @@ const styles = StyleSheet.create({
     height: 42,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.92)',
+    ...RIDE_GLASS_SURFACE,
     borderRadius: 21,
-    backgroundColor: 'rgba(238,242,247,0.45)',
     overflow: 'hidden',
   },
   swapButtonDisabled: {
-    opacity: 0.48,
+    backgroundColor: 'rgba(255,255,255,0.03)',
   },
   mapArea: {
     position: 'absolute',
@@ -1236,19 +1572,6 @@ const styles = StyleSheet.create({
   headingCopy: {
     flex: 1,
   },
-  tripDetails: {
-    gap: 2,
-    paddingBottom: spacing.xs,
-  },
-  tripDetail: {
-    color: colors.textSecondary,
-    fontSize: 9,
-    lineHeight: 13,
-  },
-  tripDetailLabel: {
-    color: colors.black,
-    fontWeight: '700',
-  },
   title: {
     color: colors.black,
     fontSize: 20,
@@ -1290,17 +1613,17 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   productCard: {
-    minHeight: 88,
+    minHeight: 62,
     paddingHorizontal: spacing.sm,
-    paddingTop: spacing.xs,
-    paddingBottom: spacing.xs,
+    paddingTop: 4,
+    paddingBottom: 4,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radii.md,
     backgroundColor: colors.white,
   },
   productCardMain: {
-    minHeight: 60,
+    minHeight: 50,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
@@ -1352,18 +1675,21 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   breakdownButton: {
-    minHeight: 24,
+    minHeight: 21,
     alignSelf: 'flex-end',
     justifyContent: 'center',
-    paddingHorizontal: 7,
-    marginTop: 3,
+    paddingHorizontal: 6,
+    marginTop: 2,
     borderRadius: radii.sm,
-    backgroundColor: '#17365D',
+    backgroundColor: RIDE_GLASS.breakdownBackground,
+  },
+  breakdownPressed: {
+    backgroundColor: RIDE_GLASS.breakdownPressed,
   },
   breakdownButtonText: {
     color: colors.white,
     fontSize: 8,
-    fontWeight: '700',
+    fontWeight: '500',
   },
   productFare: {
     color: colors.black,
@@ -1496,26 +1822,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.xs,
     borderRadius: radii.md,
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.3,
-    shadowRadius: 16,
-    elevation: 4,
+    ...NAVBAR_GLASS_SURFACE,
   },
   footerOptionContent: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.xs,
-  },
-  bookButtonTint: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(0,0,0,0.78)',
   },
   footerOptionText: {
     color: colors.black,
@@ -1535,12 +1848,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 24,
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.3,
-    shadowRadius: 16,
-    elevation: 4,
+    ...NAVBAR_GLASS_SURFACE,
+    backgroundColor: RIDE_GLASS.calendarSurface,
   },
   bookButton: {
     position: 'relative',
@@ -1550,22 +1859,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radii.md,
-    backgroundColor: 'rgba(0,0,0,0.1)',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.3,
-    shadowRadius: 16,
-    elevation: 4,
+    ...RIDE_BUTTON_SHADOW,
+    backgroundColor: '#000000',
   },
   bookButtonDisabled: {
-    opacity: 0.42,
+    backgroundColor: '#666666',
   },
   bookButtonText: {
     color: colors.white,
     fontSize: 15,
     fontWeight: '700',
-  },
-  pressed: {
-    opacity: 0.75,
   },
 });

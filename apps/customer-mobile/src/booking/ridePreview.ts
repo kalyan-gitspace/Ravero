@@ -8,7 +8,43 @@ import type {
 import type { RideServiceTypeCode } from './rideSelection';
 
 type Coordinates = { latitude: number; longitude: number };
+const COORDINATE_PRECISION = 1_000_000;
+export const SAME_LOCATION_ERROR =
+  'Pickup and destination cannot be the same. Please choose a different destination.';
+
 export type { RideCategory } from './rideSelection';
+
+export function areSameRideCoordinates(
+  first: Coordinates,
+  second: Coordinates,
+): boolean {
+  const coordinates = [
+    first.latitude,
+    first.longitude,
+    second.latitude,
+    second.longitude,
+  ];
+  if (
+    !coordinates.every(Number.isFinite) ||
+    first.latitude < -90 ||
+    first.latitude > 90 ||
+    second.latitude < -90 ||
+    second.latitude > 90 ||
+    first.longitude < -180 ||
+    first.longitude > 180 ||
+    second.longitude < -180 ||
+    second.longitude > 180
+  ) {
+    return false;
+  }
+
+  return (
+    Math.round(first.latitude * COORDINATE_PRECISION) ===
+      Math.round(second.latitude * COORDINATE_PRECISION) &&
+    Math.round(first.longitude * COORDINATE_PRECISION) ===
+      Math.round(second.longitude * COORDINATE_PRECISION)
+  );
+}
 
 export function isSupportedRideCategory(code: RideServiceTypeCode): boolean {
   return code === 'AUTO' ||
@@ -61,7 +97,9 @@ export function createRideBookingRequest(
   stops: BookingLocation[],
   scheduledAt?: string,
 ): BookingRequest | null {
-  if (!isSupportedRideCategory(serviceTypeCode)) return null;
+  if (!isSupportedRideCategory(serviceTypeCode) || areSameRideCoordinates(pickup, drop)) {
+    return null;
+  }
 
   const toBookingLocation = (location: SelectedLocation): BookingLocation => ({
     label: location.label,
@@ -94,6 +132,11 @@ export async function estimateSelectedRoute(
   request: BookingRequest,
   route: MapRoute,
 ): Promise<BookingEstimate> {
+  const origin = getCoordinates(request.pickup);
+  const destination = getCoordinates(request.dropoff);
+  if (origin && destination && areSameRideCoordinates(origin, destination)) {
+    throw new Error(SAME_LOCATION_ERROR);
+  }
   if (!route.fareRouteToken) {
     throw new Error('The selected ORS route is missing its fare quote.');
   }
@@ -131,6 +174,13 @@ export async function loadRidePreview(
       ok: false,
       step: 'route',
       error: new Error('Choose valid pickup and destination locations.'),
+    };
+  }
+  if (areSameRideCoordinates(origin, destination)) {
+    return {
+      ok: false,
+      step: 'route',
+      error: new Error(SAME_LOCATION_ERROR),
     };
   }
 
