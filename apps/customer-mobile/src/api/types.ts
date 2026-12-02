@@ -99,7 +99,6 @@ export interface BookingRequest {
     | 'CAB_XL_NON_AC'
     | 'CAB_XL_AC'
     | 'RENTALS'
-    | 'PACKAGE'
     | 'SCHEDULE'
     | 'TRANSPORT'
     | 'MACHINERY'
@@ -108,6 +107,8 @@ export interface BookingRequest {
   dropoff: BookingLocation;
   stops: BookingLocation[];
   scheduledAt?: string;
+  titaniumPoints?: number;
+  paymentMode?: 'CASH';
 }
 
 export interface BookingEstimate {
@@ -131,6 +132,8 @@ export interface BookingEstimate {
   }[];
   isDevelopmentEstimate: boolean;
   expiresAt: string;
+  titaniumPointsRedeemed?: number;
+  titaniumDiscountAmount?: number;
 }
 
 export interface CustomerBooking {
@@ -144,6 +147,8 @@ export interface CustomerBooking {
   fareEstimate: BookingEstimate;
   paymentMode: 'CASH';
   paymentStatus: string;
+  titaniumPointsRedeemed: number;
+  titaniumDiscountAmount: number;
   createdAt: string;
   updatedAt: string;
 }

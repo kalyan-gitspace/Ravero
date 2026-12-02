@@ -31,6 +31,8 @@ const createBookingSchema = z.object({
   stops: z.array(stopLocationSchema).max(3).default([]),
   fareRouteToken: z.string().min(1).max(2048),
   scheduledAt: z.iso.datetime().optional(),
+  titaniumPoints: z.number().int().positive().optional(),
+  paymentMode: z.literal('CASH').optional(),
 });
 
 const bookingService = new CustomerBookingService(new PrismaBookingRepository(), {
@@ -107,11 +109,46 @@ export function createBookingRouter(): Router {
     },
   );
 
+  router.patch(
+    '/:bookingId/reschedule',
+    createRateLimit({
+      windowMs: 60 * 1000,
+      maxRequests: 10,
+      code: 'BOOKING_RESCHEDULE_RATE_LIMITED',
+      message: 'Too many reschedule requests. Please wait before trying again.',
+    }),
+    validateBody(createBookingSchema),
+    async (request, response) => {
+      const auth = request.customerAuth;
+      if (!auth) throw new AppError(401, 'AUTHENTICATION_REQUIRED', 'Authentication is required.');
+      const bookingId = request.params.bookingId;
+      if (typeof bookingId !== 'string') {
+        throw new AppError(400, 'INVALID_REQUEST_ID', 'bookingId must be a valid identifier.');
+      }
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId)) {
+        throw new AppError(400, 'INVALID_REQUEST_ID', 'bookingId must be a valid identifier.');
+      }
+      const booking = await bookingService.reschedule(
+        auth.userId,
+        bookingId,
+        parseBookingInput(request.body as z.infer<typeof createBookingSchema>),
+      );
+      response.json({ success: true, data: { booking } });
+    },
+  );
+
   router.get('/', async (request, response) => {
     const auth = request.customerAuth;
     if (!auth) throw new AppError(401, 'AUTHENTICATION_REQUIRED', 'Authentication is required.');
     const bookings = await bookingService.list(auth.userId);
     response.json({ success: true, data: { bookings } });
+  });
+
+  router.get('/titanium-balance', async (request, response) => {
+    const auth = request.customerAuth;
+    if (!auth) throw new AppError(401, 'AUTHENTICATION_REQUIRED', 'Authentication is required.');
+    const balance = await bookingService.getTitaniumBalance(auth.userId);
+    response.json({ success: true, data: { balance } });
   });
 
   router.get('/:bookingId', async (request, response) => {

@@ -7,15 +7,27 @@ import {
 
 export type PaymentMethod = 'CASH' | 'QR_CODE';
 
+export interface FareRouteQuote {
+  token: string;
+  expiresAt: string;
+  customerId: string | null;
+  pickup: { latitude: number; longitude: number };
+  dropoff: { latitude: number; longitude: number };
+}
+
 interface BookingSelectionValue {
   selectedCategory: RideCategory;
   selectedServiceTypeCode: RideServiceTypeCode;
+  titaniumPointsByServiceType: Partial<Record<RideServiceTypeCode, number>>;
   paymentMethod: PaymentMethod;
   scheduledAt: string | null;
+  fareRouteQuote: FareRouteQuote | null;
   selectCategory: (category: RideCategory) => void;
   selectServiceType: (code: RideServiceTypeCode) => void;
+  setTitaniumPointsForServiceType: (code: RideServiceTypeCode, points: number) => void;
   setPaymentMethod: (method: PaymentMethod) => void;
   setScheduledAt: (date: string | null) => void;
+  setFareRouteQuote: (quote: FareRouteQuote | null) => void;
 }
 
 const BookingSelectionContext = createContext<BookingSelectionValue | null>(null);
@@ -25,6 +37,9 @@ export function BookingSelectionProvider({ children }: { children: ReactNode }) 
     useState<RideServiceTypeCode>('AUTO');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [scheduledAt, setScheduledAt] = useState<string | null>(null);
+  const [fareRouteQuote, setFareRouteQuote] = useState<FareRouteQuote | null>(null);
+  const [titaniumPointsByServiceType, setTitaniumPointsByServiceType] =
+    useState<Partial<Record<RideServiceTypeCode, number>>>({});
   const selectedCategory = getRideCategoryForServiceType(selectedServiceTypeCode);
 
   const selectCategory = useCallback((category: RideCategory) => {
@@ -35,22 +50,36 @@ export function BookingSelectionProvider({ children }: { children: ReactNode }) 
     setSelectedServiceTypeCode(code);
   }, []);
 
+  const setTitaniumPointsForServiceType = useCallback(
+    (code: RideServiceTypeCode, points: number) => {
+      setTitaniumPointsByServiceType((current) => ({ ...current, [code]: points }));
+    },
+    [],
+  );
+
   const value = useMemo<BookingSelectionValue>(
     () => ({
       selectedCategory,
       selectedServiceTypeCode,
+      titaniumPointsByServiceType,
       paymentMethod,
       scheduledAt,
+      fareRouteQuote,
       selectCategory,
       selectServiceType,
+      setTitaniumPointsForServiceType,
       setPaymentMethod,
       setScheduledAt,
+      setFareRouteQuote,
     }),
     [
       paymentMethod,
       scheduledAt,
+      fareRouteQuote,
+      titaniumPointsByServiceType,
       selectCategory,
       selectServiceType,
+      setTitaniumPointsForServiceType,
       selectedCategory,
       selectedServiceTypeCode,
     ],

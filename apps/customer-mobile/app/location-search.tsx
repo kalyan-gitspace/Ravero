@@ -51,6 +51,7 @@ export default function LocationSearchScreen() {
     category?: string;
     stops?: string;
     scheduledAt?: string;
+    rescheduleBookingId?: string;
     returnTo?: string;
   }>();
   const target: LocationTarget = params.target === 'drop' ? 'drop' : 'pickup';
@@ -140,6 +141,9 @@ export default function LocationSearchScreen() {
             category: selectedCategoryParam ?? selectedCategory,
             ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
             ...(typeof params.scheduledAt === 'string' ? { scheduledAt: params.scheduledAt } : {}),
+            ...(typeof params.rescheduleBookingId === 'string'
+              ? { rescheduleBookingId: params.rescheduleBookingId }
+              : {}),
           },
         });
       }
@@ -152,6 +156,7 @@ export default function LocationSearchScreen() {
       params.category,
       params.returnTo,
       params.scheduledAt,
+      params.rescheduleBookingId,
       params.stops,
       pickup,
       router,
@@ -423,6 +428,9 @@ export default function LocationSearchScreen() {
                   ...(params.returnTo === 'ride-selection' ? { returnTo: 'ride-selection' } : {}),
                   ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
                   ...(typeof params.scheduledAt === 'string' ? { scheduledAt: params.scheduledAt } : {}),
+                  ...(typeof params.rescheduleBookingId === 'string'
+                    ? { rescheduleBookingId: params.rescheduleBookingId }
+                    : {}),
                 },
               });
             }}

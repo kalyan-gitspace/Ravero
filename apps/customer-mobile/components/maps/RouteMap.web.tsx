@@ -1,6 +1,6 @@
 
 import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '@ravero/design-tokens';
 import type { MapRoute } from '../../src/api/types';
 import {
@@ -32,6 +32,8 @@ export function RouteMap({
       ? 'Loading Google Maps...'
       : 'Google Maps web configuration is missing.',
   );
+  const [canRetry, setCanRetry] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
 
   const path = useMemo(
     () =>
@@ -141,6 +143,7 @@ export function RouteMap({
               ? error.message
               : 'Google Maps could not initialize.',
           );
+          setCanRetry(true);
         }
       }
     };
@@ -154,7 +157,7 @@ export function RouteMap({
       originMarker?.setMap(null);
       destinationMarker?.setMap(null);
     };
-  }, [apiKey, origin, destination, originLabel, destinationLabel, path]);
+  }, [apiKey, origin, destination, originLabel, destinationLabel, path, retryCount]);
 
   return (
     <View style={styles.container}>
@@ -166,6 +169,19 @@ export function RouteMap({
       {message ? (
         <View style={styles.message}>
           <Text style={styles.messageText}>{message}</Text>
+          {canRetry ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setMessage('Loading Google Maps...');
+                setCanRetry(false);
+                setRetryCount((count) => count + 1);
+              }}
+              style={styles.retryButton}
+            >
+              <Text style={styles.retryButtonText}>Retry map</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -188,5 +204,17 @@ const styles = StyleSheet.create({
   messageText: {
     color: colors.textSecondary,
     fontSize: 13,
+  },
+  retryButton: {
+    marginTop: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 8,
+    backgroundColor: colors.black,
+  },
+  retryButtonText: {
+    color: colors.white,
+    fontSize: 13,
+    fontWeight: '600',
   },
 });

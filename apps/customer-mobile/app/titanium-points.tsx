@@ -1,12 +1,35 @@
-import { ArrowLeft, ArrowRight, Award, Sparkles } from 'lucide-react-native';
-import { useRouter } from 'expo-router';
+import { ArrowLeft, Award, Sparkles } from 'lucide-react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../components/Icon';
+import { useBookingSelection } from '../components/booking/BookingSelectionContext';
+import { useTitaniumBalance } from '../components/titanium/TitaniumBalanceContext';
+import { TitaniumRedemptionControls } from '../components/titanium/TitaniumRedemptionControls';
 
 export default function TitaniumPointsScreen() {
   const router = useRouter();
+  const { balance, refreshBalance } = useTitaniumBalance();
+  const {
+    selectedServiceTypeCode,
+    titaniumPointsByServiceType,
+    setTitaniumPointsForServiceType,
+  } = useBookingSelection();
+  const [balanceError, setBalanceError] = useState<string | null>(null);
+  const appliedPoints = titaniumPointsByServiceType[selectedServiceTypeCode] ?? 0;
+  useFocusEffect(
+    useCallback(() => {
+      setBalanceError(null);
+      void refreshBalance().catch((error: unknown) => {
+        console.error('Could not refresh Titanium Points wallet.', error);
+        setBalanceError(
+          error instanceof Error ? error.message : 'Could not load Titanium Points balance.',
+        );
+      });
+    }, [refreshBalance]),
+  );
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
@@ -26,10 +49,13 @@ export default function TitaniumPointsScreen() {
           <View style={styles.heroIcon}>
             <Icon color={colors.white} icon={Sparkles} size={23} />
           </View>
+          <Text style={styles.heroBalance}>
+            {balance === null ? '—' : balance}
+          </Text>
           <Text style={styles.eyebrow}>RAVERO REWARDS</Text>
           <Text style={styles.title}>Titanium Points</Text>
           <Text style={styles.heroCopy}>
-            Your points balance and ride redemption are not connected yet.
+            Use your Titanium Points balance toward eligible rides.
           </Text>
         </View>
         <View style={styles.balanceCard}>
@@ -38,20 +64,30 @@ export default function TitaniumPointsScreen() {
           </View>
           <View style={styles.balanceCopy}>
             <Text style={styles.balanceLabel}>AVAILABLE BALANCE</Text>
-            <Text style={styles.balanceValue}>Not available</Text>
+            <Text style={styles.balanceValue}>
+              {balance === null ? 'Loading…' : `${balance} Ti points`}
+            </Text>
           </View>
         </View>
         <Text style={styles.note}>
-          Points cannot be applied to this booking until the rewards balance and redemption API are available.
+          1 Ti point is worth ₹0.50 when applied to a ride.
         </Text>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push('/(tabs)/rewards')}
-          style={styles.rewardsLink}
-        >
-          <Text style={styles.rewardsLinkText}>View Titanium membership</Text>
-          <Icon icon={ArrowRight} size={17} />
-        </Pressable>
+        <TitaniumRedemptionControls
+          key={`${selectedServiceTypeCode}-${appliedPoints}`}
+          availablePoints={balance}
+          balanceError={balanceError}
+          appliedPoints={appliedPoints}
+          variant="wallet"
+          onConfirm={(points) => {
+            setTitaniumPointsForServiceType(selectedServiceTypeCode, points);
+            router.back();
+          }}
+          onCancel={() => router.back()}
+          onRemove={() => {
+            setTitaniumPointsForServiceType(selectedServiceTypeCode, 0);
+            router.back();
+          }}
+        />
       </ScrollView>
     </SafeAreaView>
   );
@@ -99,6 +135,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#666666',
     borderRadius: 22,
+  },
+  heroBalance: {
+    marginBottom: spacing.sm,
+    color: colors.white,
+    fontSize: 36,
+    fontWeight: '700',
   },
   eyebrow: {
     color: '#C9C9C9',
@@ -157,20 +199,5 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontSize: 12,
     lineHeight: 18,
-  },
-  rewardsLink: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.md,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.greyLight,
-  },
-  rewardsLinkText: {
-    color: colors.black,
-    fontSize: 13,
-    fontWeight: '600',
   },
 });

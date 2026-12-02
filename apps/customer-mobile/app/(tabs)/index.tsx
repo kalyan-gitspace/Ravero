@@ -8,7 +8,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AppState,
   Keyboard,
@@ -19,7 +19,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../../components/Icon';
@@ -37,6 +37,7 @@ import { useBookingSelection } from '../../components/booking/BookingSelectionCo
 import { RIDE_CATEGORIES } from '../../src/booking/rideSelection';
 import { SectionHeading } from '../../components/home/SectionHeading';
 import { TitaniumCard } from '../../components/home/TitaniumCard';
+import { useTitaniumBalance } from '../../components/titanium/TitaniumBalanceContext';
 import { getGreetingForTime } from '../../src/utils/greeting';
 
 const quickActions = [
@@ -87,6 +88,14 @@ export default function HomeScreen() {
   const { pickup, drop, selectLocation, clearLocation, swapLocations } = useLocationSelection();
   const { selectedCategory, selectCategory, setScheduledAt: setSharedScheduledAt } =
     useBookingSelection();
+  const { balance: titaniumBalance, refreshBalance } = useTitaniumBalance();
+  useFocusEffect(
+    useCallback(() => {
+      void refreshBalance().catch((error: unknown) => {
+        console.error('Could not refresh Titanium Points on Home.', error);
+      });
+    }, [refreshBalance]),
+  );
   const routeParams = useMemo(
     () => parseRouteParams(stopsParam, scheduledAtParam),
     [scheduledAtParam, stopsParam],
@@ -387,7 +396,10 @@ export default function HomeScreen() {
         </View>
 
         <View style={styles.section}>
-          <TitaniumCard onPress={() => router.push('/(tabs)/rewards')} />
+          <TitaniumCard
+            balance={titaniumBalance}
+            onPress={() => router.push('/(tabs)/rewards')}
+          />
         </View>
         <Text style={styles.footerNote}>
           Ride requests are offered to eligible nearby Auto drivers. This development preview does not process online payments.

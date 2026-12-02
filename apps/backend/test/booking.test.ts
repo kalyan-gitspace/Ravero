@@ -22,6 +22,44 @@ import type {
 } from '../src/booking/types.js';
 
 class InMemoryBookingRepository implements BookingRepository {
+  titaniumBalance = 1000;
+  async getTitaniumBalance(): Promise<number> {
+    return this.titaniumBalance;
+  }
+  async rescheduleBooking(
+    customerId: string,
+    bookingId: string,
+    data: CreateBookingRecordInput,
+  ): Promise<BookingRecord | null> {
+    const entry = [...this.bookings.values()].find(
+      (candidate) =>
+        candidate.customerId === customerId &&
+        candidate.record.id === bookingId &&
+        candidate.record.status === 'REQUESTED' &&
+        candidate.record.scheduledAt !== null,
+    );
+    if (!entry || entry.record.serviceType.code !== data.serviceType.code) return null;
+
+    const previous = entry.record;
+    const discount = Math.min(
+      previous.titaniumDiscountAmount,
+      data.fareEstimate.totalAmount,
+    );
+    const updatedEstimate: FareEstimate = {
+      ...data.fareEstimate,
+      totalAmount: Math.max(0, data.fareEstimate.totalAmount - discount),
+      titaniumPointsRedeemed: previous.titaniumPointsRedeemed,
+      titaniumDiscountAmount: discount,
+    };
+    entry.record = {
+      ...this.createRecord(data.serviceType, data.request, updatedEstimate),
+      id: previous.id,
+      createdAt: previous.createdAt,
+      titaniumPointsRedeemed: previous.titaniumPointsRedeemed,
+      titaniumDiscountAmount: discount,
+    };
+    return entry.record;
+  }
   readonly bookings = new Map<string, { customerId: string; requestHash: string; record: BookingRecord }>();
   createCount = 0;
   readonly serviceTypes = new Map<string, ServiceTypeRecord>([
@@ -111,6 +149,8 @@ class InMemoryBookingRepository implements BookingRepository {
       fareEstimate,
       paymentMode: 'CASH',
       paymentStatus: 'PENDING',
+      titaniumPointsRedeemed: fareEstimate.titaniumPointsRedeemed ?? 0,
+      titaniumDiscountAmount: fareEstimate.titaniumDiscountAmount ?? 0,
       createdAt: now,
       updatedAt: now,
     };
@@ -385,12 +425,71 @@ test('booking preserves selected pickup and destination coordinates', async () =
   assert.deepEqual(booking.dropoff, request.dropoff);
 });
 
+test('rescheduling updates an existing scheduled booking without creating a duplicate', async () => {
+  const { repository, service, request, routeQuoteSecret, now } = createHarness();
+  const originalScheduledAt = new Date(now.getTime() + 60 * 60 * 1000);
+  const original = await service.create(
+    'customer-1',
+    { ...request, scheduledAt: originalScheduledAt },
+    'schedule-key-0001',
+  );
+  const updatedPickup = {
+    ...request.pickup,
+    address: 'Updated pickup, Hyderabad',
+    latitude: 17.4201,
+  };
+  const updatedDropoff = {
+    ...request.dropoff,
+    address: 'Updated destination, Hyderabad',
+    longitude: 78.4812,
+  };
+  const updatedScheduledAt = new Date(now.getTime() + 2 * 60 * 60 * 1000);
+  const fareRouteToken = createFareRouteToken({
+    customerId: 'customer-1',
+    origin: { latitude: updatedPickup.latitude!, longitude: updatedPickup.longitude! },
+    destination: { latitude: updatedDropoff.latitude!, longitude: updatedDropoff.longitude! },
+    distanceMeters: 15_000,
+    durationSeconds: 2_700,
+    profile: 'driving-car',
+  }, routeQuoteSecret, now.getTime());
+
+  const updated = await service.reschedule('customer-1', original.id, {
+    ...request,
+    pickup: updatedPickup,
+    dropoff: updatedDropoff,
+    scheduledAt: updatedScheduledAt,
+    fareRouteToken,
+  });
+
+  assert.equal(updated.id, original.id);
+  assert.equal(updated.scheduledAt?.toISOString(), updatedScheduledAt.toISOString());
+  assert.deepEqual(updated.pickup, updatedPickup);
+  assert.deepEqual(updated.dropoff, updatedDropoff);
+  assert.equal(updated.fareEstimate.distanceKm, 15);
+  assert.equal((await service.list('customer-1')).length, 1);
+  assert.equal(repository.createCount, 1);
+});
+
 test('booking requests are idempotent for a customer and reject key reuse with a different request', async () => {
-  const { repository, service, request } = createHarness();
+  const { repository, service, request, routeQuoteSecret, now } = createHarness();
 
   const first = await service.create('customer-1', request, 'request-key-0001');
   const retry = await service.create('customer-1', request, 'request-key-0001');
   assert.equal(first.id, retry.id);
+  const refreshedQuote = createFareRouteToken({
+    customerId: 'customer-1',
+    origin: { latitude: request.pickup.latitude!, longitude: request.pickup.longitude! },
+    destination: { latitude: request.dropoff.latitude!, longitude: request.dropoff.longitude! },
+    distanceMeters: 13_500,
+    durationSeconds: 2_400,
+    profile: 'driving-car',
+  }, routeQuoteSecret, now.getTime());
+  const retryWithFreshQuote = await service.create(
+    'customer-1',
+    { ...request, fareRouteToken: refreshedQuote },
+    'request-key-0001',
+  );
+  assert.equal(first.id, retryWithFreshQuote.id);
   assert.equal(repository.createCount, 1);
 
   await assert.rejects(

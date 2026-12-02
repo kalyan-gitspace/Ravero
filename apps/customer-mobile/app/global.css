@@ -168,3 +168,16 @@ body {
 #ride-breakdown-button:active {
   background-color: var(--ride-breakdown-pressed) !important;
 }
+
+[id^="ride-use-ti-points-"].metallicss {
+  --convexity: 2;
+  --metal: neutral;
+  background-color: #ffffff !important;
+  background-image:
+    linear-gradient(155deg, #ffffff 0%, #e8e9eb 22%, #ffffff 43%, #c9cdd1 68%, #ffffff 100%) !important;
+  color: #111111 !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 1px rgba(60, 64, 67, 0.18),
+    0 1px 2px rgba(35, 38, 42, 0.2) !important;
+}

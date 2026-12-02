@@ -55,9 +55,12 @@ export function loadGoogleMaps(
     const googleWindow = window as GoogleMapsWindow;
 
     let settled = false;
+    let initializing = false;
+    let timeoutId: number | undefined;
+    let script: HTMLScriptElement | null = null;
 
     const cleanup = () => {
-      delete googleWindow[CALLBACK_NAME];
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
     };
 
     const fail = (error: Error) => {
@@ -65,11 +68,14 @@ export function loadGoogleMaps(
 
       settled = true;
       cleanup();
+      if (!googleWindow.google?.maps?.importLibrary) script?.remove();
       googleMapsPromise = null;
       reject(error);
     };
 
     const initialize = async () => {
+      if (settled || initializing) return;
+      initializing = true;
       try {
         const maps = googleWindow.google?.maps;
         const importLibrary = maps?.importLibrary;
@@ -157,7 +163,7 @@ export function loadGoogleMaps(
       return;
     }
 
-    let script = document.getElementById(
+    script = document.getElementById(
       SCRIPT_ID,
     ) as HTMLScriptElement | null;
 
@@ -166,8 +172,11 @@ export function loadGoogleMaps(
     };
 
     googleWindow[CALLBACK_NAME] = () => {
-      void initialize();
+      if (!settled) void initialize();
     };
+    timeoutId = window.setTimeout(() => {
+      fail(new Error('Google Maps took too long to load. Check your connection and retry.'));
+    }, 15_000);
 
     if (!script) {
       script = document.createElement('script');
@@ -181,14 +190,6 @@ export function loadGoogleMaps(
       document.head.appendChild(script);
     } else {
       script.addEventListener('error', handleError, { once: true });
-
-      script.addEventListener(
-        'load',
-        () => {
-          void initialize();
-        },
-        { once: true },
-      );
     }
   });
 

@@ -1,4 +1,4 @@
-import { CarFront, Clock3, Package, Truck } from 'lucide-react-native';
+import { CarFront, Clock3, Truck } from 'lucide-react-native';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,7 +9,6 @@ const categories = [
   { title: 'Auto', detail: 'Three-wheeler rides', icon: Truck },
   { title: 'Cab', detail: 'Four-wheeler rides', icon: CarFront },
   { title: 'Rentals', detail: 'Tariff setup pending', icon: Clock3 },
-  { title: 'Package', detail: 'Tariff setup pending', icon: Package },
   { title: 'Schedule', detail: 'Choose a future ride time', icon: Clock3 },
   { title: 'Transport', detail: 'Tariff setup pending', icon: Truck },
   { title: 'Machinery', detail: 'Tariff setup pending', icon: Truck },

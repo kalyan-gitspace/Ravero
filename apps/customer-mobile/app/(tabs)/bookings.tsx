@@ -2,18 +2,22 @@ import {
   CalendarDays,
   Car,
   ChevronDown,
+  CircleCheck,
   Clock,
   MapPin,
   RotateCcw,
   Star,
   X,
 } from 'lucide-react-native';
-import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
+  Animated,
   ActivityIndicator,
+  Easing,
   Modal,
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -24,9 +28,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../../components/Icon';
 import { useLocationSelection } from '../../components/location/LocationSelectionContext';
+import { useBookingSelection } from '../../components/booking/BookingSelectionContext';
+import { useTitaniumBalance } from '../../components/titanium/TitaniumBalanceContext';
 import { customerApi } from '../../src/api/client';
 import type { CustomerBooking } from '../../src/api/types';
 import type { SelectedLocation } from '../../src/location/types';
+import {
+  getRideCategoryForServiceType,
+  type RideServiceTypeCode,
+} from '../../src/booking/rideSelection';
 import {
   getSavedRatings,
   saveRideRating,
@@ -36,6 +46,19 @@ import {
 type VehicleCategoryFilter = 'All' | 'Auto' | 'Car' | 'Rentals';
 
 const categoryOptions: VehicleCategoryFilter[] = ['All', 'Auto', 'Car', 'Rentals'];
+const rideServiceTypeCodes: RideServiceTypeCode[] = [
+  'AUTO',
+  'CAB_ECO_NON_AC',
+  'CAB_ECO_AC',
+  'CAB_PREMIUM_NON_AC',
+  'CAB_PREMIUM_AC',
+  'CAB_XL_NON_AC',
+  'CAB_XL_AC',
+];
+
+function isRideServiceTypeCode(code: string): code is RideServiceTypeCode {
+  return rideServiceTypeCodes.includes(code as RideServiceTypeCode);
+}
 
 function matchesCategoryFilter(booking: CustomerBooking, filter: VehicleCategoryFilter): boolean {
   if (filter === 'All') return true;
@@ -57,7 +80,6 @@ function getBookingServiceName(booking: CustomerBooking): string {
     CAB_XL_NON_AC: 'Ravero-XL Non AC',
     CAB_XL_AC: 'Ravero-XL AC',
     RENTALS: 'Rentals',
-    PACKAGE: 'Package',
     SCHEDULE: 'Schedule',
     TRANSPORT: 'Transport',
     MACHINERY: 'Machinery',
@@ -95,6 +117,7 @@ function formatDateTime(value: string): string {
   return date.toLocaleString('en-IN', {
     day: 'numeric',
     month: 'short',
+    year: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
     hour12: true,
@@ -103,8 +126,11 @@ function formatDateTime(value: string): string {
 
 export default function BookingsScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ bookingNotice?: string }>();
   const insets = useSafeAreaInsets();
   const { selectLocation } = useLocationSelection();
+  const { selectServiceType, setScheduledAt } = useBookingSelection();
+  const { refreshBalance } = useTitaniumBalance();
 
   const [bookings, setBookings] = useState<CustomerBooking[]>([]);
   const [loading, setLoading] = useState(true);
@@ -124,6 +150,9 @@ export default function BookingsScreen() {
   const [detailsModalBooking, setDetailsModalBooking] = useState<CustomerBooking | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [cancelNotice, setCancelNotice] = useState<string | null>(null);
+  const [bookingNotice, setBookingNotice] = useState<string | null>(null);
+  const [bookingNoticeOpacity] = useState(() => new Animated.Value(0));
+  const bookingNoticeAnimation = useRef<Animated.CompositeAnimation | null>(null);
 
   const loadBookings = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -142,9 +171,53 @@ export default function BookingsScreen() {
     }
   }, []);
 
+  useFocusEffect(
+    useCallback(() => {
+      void loadBookings();
+      void refreshBalance().catch((loadError: unknown) => {
+        console.error('Could not refresh Titanium Points after opening bookings.', loadError);
+      });
+    }, [loadBookings, refreshBalance]),
+  );
+
   useEffect(() => {
-    void Promise.resolve().then(() => loadBookings());
-  }, [loadBookings]);
+    if (params.bookingNotice !== 'scheduled' && params.bookingNotice !== 'rescheduled') return;
+    const notice = params.bookingNotice;
+    const frame = requestAnimationFrame(() => {
+      setBookingNotice(
+        notice === 'scheduled'
+          ? 'Your ride has been scheduled successfully!'
+          : 'Your ride has been rescheduled successfully!',
+      );
+      bookingNoticeAnimation.current?.stop();
+      bookingNoticeOpacity.setValue(0);
+      bookingNoticeAnimation.current = Animated.sequence([
+        Animated.timing(bookingNoticeOpacity, {
+          toValue: 1,
+          duration: 250,
+          easing: Easing.out(Easing.ease),
+          useNativeDriver: Platform.OS !== 'web',
+        }),
+        Animated.delay(5000),
+        Animated.timing(bookingNoticeOpacity, {
+          toValue: 0,
+          duration: 400,
+          easing: Easing.in(Easing.ease),
+          useNativeDriver: Platform.OS !== 'web',
+        }),
+      ]);
+      bookingNoticeAnimation.current.start(({ finished }) => {
+        if (finished) {
+          setBookingNotice(null);
+          router.setParams({ bookingNotice: undefined });
+        }
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      bookingNoticeAnimation.current?.stop();
+    };
+  }, [bookingNoticeOpacity, params.bookingNotice, router]);
 
   // Polling for active rides
   useEffect(() => {
@@ -243,6 +316,9 @@ export default function BookingsScreen() {
       setBookings((prev) => prev.map((b) => (b.id === bookingId ? updated : b)));
       setDetailsModalBooking(null);
       setCancelNotice('Booking request cancelled.');
+      void refreshBalance().catch((balanceError: unknown) => {
+        console.error('Booking was cancelled, but Titanium Points could not be refreshed.', balanceError);
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not cancel booking.');
     } finally {
@@ -250,11 +326,60 @@ export default function BookingsScreen() {
     }
   };
 
+  const openReschedule = (booking: CustomerBooking) => {
+    if (!isRideServiceTypeCode(booking.serviceType.code)) {
+      setError('This ride category cannot be rescheduled.');
+      return;
+    }
+    if (booking.stops.length > 0) {
+      setError('This booking includes stops that cannot currently be rescheduled.');
+      return;
+    }
+    if (
+      typeof booking.pickup.latitude !== 'number' ||
+      typeof booking.pickup.longitude !== 'number' ||
+      typeof booking.dropoff.latitude !== 'number' ||
+      typeof booking.dropoff.longitude !== 'number'
+    ) {
+      setError('This booking is missing saved location coordinates and cannot be rescheduled.');
+      return;
+    }
+    const pickupLocation: SelectedLocation = {
+      label: booking.pickup.label,
+      address: booking.pickup.address,
+      latitude: booking.pickup.latitude,
+      longitude: booking.pickup.longitude,
+      ...(booking.pickup.placeId ? { placeId: booking.pickup.placeId } : {}),
+    };
+    const dropLocation: SelectedLocation = {
+      label: booking.dropoff.label,
+      address: booking.dropoff.address,
+      latitude: booking.dropoff.latitude,
+      longitude: booking.dropoff.longitude,
+      ...(booking.dropoff.placeId ? { placeId: booking.dropoff.placeId } : {}),
+    };
+    selectLocation('pickup', pickupLocation);
+    selectLocation('drop', dropLocation);
+    selectServiceType(booking.serviceType.code);
+    setScheduledAt(booking.scheduledAt);
+    setDetailsModalBooking(null);
+    router.push({
+      pathname: '/route-preview',
+      params: {
+        category: getRideCategoryForServiceType(booking.serviceType.code),
+        serviceTypeCode: booking.serviceType.code,
+        rescheduleBookingId: booking.id,
+        ...(booking.scheduledAt ? { scheduledAt: booking.scheduledAt } : {}),
+      },
+    });
+  };
+
   return (
-    <ScrollView
-      contentContainerStyle={[styles.content, { paddingBottom: 112 + insets.bottom }]}
-      showsVerticalScrollIndicator={false}
-    >
+    <View style={styles.screen}>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: 112 + insets.bottom }]}
+        showsVerticalScrollIndicator={false}
+      >
       <Text style={styles.title}>Your bookings</Text>
       <Text style={styles.subtitle}>Track upcoming requests and review your ride history.</Text>
 
@@ -519,6 +644,8 @@ export default function BookingsScreen() {
         </>
       )}
 
+      </ScrollView>
+
       {/* Ride Details Modal */}
       <Modal
         animationType="slide"
@@ -583,9 +710,74 @@ export default function BookingsScreen() {
                 </View>
 
                 <View style={styles.detailCard}>
-                  <Text style={styles.detailSectionTitle}>Fare & Payment</Text>
+                  <Text style={styles.detailSectionTitle}>Trip Details</Text>
                   <View style={styles.fareBreakdownRow}>
-                    <Text style={styles.fareBreakdownLabel}>Total fare (cash)</Text>
+                    <Text style={styles.fareBreakdownLabel}>Vehicle category</Text>
+                    <Text style={styles.fareBreakdownValue}>
+                      {getBookingServiceName(detailsModalBooking)}
+                    </Text>
+                  </View>
+                  {detailsModalBooking.scheduledAt ? (
+                    <View style={styles.fareBreakdownRow}>
+                      <Text style={styles.fareBreakdownLabel}>Scheduled time</Text>
+                      <Text style={styles.fareBreakdownValue}>
+                        {formatDateTime(detailsModalBooking.scheduledAt)}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <View style={styles.fareBreakdownRow}>
+                    <Text style={styles.fareBreakdownLabel}>Payment method</Text>
+                    <Text style={styles.fareBreakdownValue}>
+                      {detailsModalBooking.paymentMode}
+                    </Text>
+                  </View>
+                  <View style={styles.fareBreakdownRow}>
+                    <Text style={styles.fareBreakdownLabel}>Payment status</Text>
+                    <Text style={styles.fareBreakdownValue}>
+                      {getStatusLabel(detailsModalBooking.paymentStatus)}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.detailCard}>
+                  <Text style={styles.detailSectionTitle}>Price breakdown</Text>
+                  <Text style={styles.detailDistanceLabel}>
+                    Fare for {detailsModalBooking.fareEstimate.distanceKm.toFixed(2)} km ride
+                  </Text>
+                  {detailsModalBooking.fareEstimate.distanceBreakdown?.map((item, index) => (
+                    <View key={`${item.label}-${index}`} style={styles.fareBreakdownRow}>
+                      <Text style={styles.fareBreakdownLabel}>{item.label}</Text>
+                      <Text style={styles.fareBreakdownValue}>₹ {item.amount.toFixed(2)}</Text>
+                    </View>
+                  ))}
+                  {detailsModalBooking.fareEstimate.timeAmount > 0 ? (
+                    <View style={styles.fareBreakdownRow}>
+                      <Text style={styles.fareBreakdownLabel}>Journey time</Text>
+                      <Text style={styles.fareBreakdownValue}>
+                        ₹ {detailsModalBooking.fareEstimate.timeAmount.toFixed(2)}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <View style={styles.fareBreakdownRow}>
+                    <Text style={styles.fareBreakdownLabel}>Platform fee</Text>
+                    <Text style={styles.fareBreakdownValue}>
+                      ₹ {(detailsModalBooking.fareEstimate.platformFeeAmount ?? 0).toFixed(2)}
+                    </Text>
+                  </View>
+                  {detailsModalBooking.titaniumPointsRedeemed > 0 ? (
+                    <View style={styles.fareBreakdownRow}>
+                      <Text style={styles.fareBreakdownLabel}>
+                        {detailsModalBooking.titaniumPointsRedeemed} - Titanium points discount
+                      </Text>
+                      <Text style={styles.fareBreakdownValue}>
+                        -₹ {detailsModalBooking.titaniumDiscountAmount.toFixed(2)}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <View style={[styles.fareBreakdownRow, styles.finalFareRow]}>
+                    <Text style={[styles.fareBreakdownLabel, styles.finalFareLabel]}>
+                      Final payable amount
+                    </Text>
                     <Text style={styles.fareBreakdownValue}>
                       ₹ {detailsModalBooking.fareEstimate.totalAmount.toFixed(2)}
                     </Text>
@@ -599,19 +791,32 @@ export default function BookingsScreen() {
                 </View>
 
                 {detailsModalBooking.status === 'REQUESTED' ? (
-                  <Pressable
-                    disabled={cancellingId === detailsModalBooking.id}
-                    onPress={() => void handleCancelBooking(detailsModalBooking.id)}
-                    style={styles.cancelRequestButton}
-                  >
-                    {cancellingId === detailsModalBooking.id ? (
-                      <ActivityIndicator color="#B00020" size="small" />
-                    ) : (
-                      <Text style={styles.cancelRequestText}>Cancel booking request</Text>
-                    )}
-                  </Pressable>
+                  <View style={styles.detailActions}>
+                    {detailsModalBooking.scheduledAt ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => openReschedule(detailsModalBooking)}
+                        style={styles.rescheduleButton}
+                      >
+                        <Text style={styles.rescheduleButtonText}>
+                          Edit location / Reschedule ride
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    <Pressable
+                      disabled={cancellingId === detailsModalBooking.id}
+                      onPress={() => void handleCancelBooking(detailsModalBooking.id)}
+                      style={styles.cancelRequestButton}
+                    >
+                      {cancellingId === detailsModalBooking.id ? (
+                        <ActivityIndicator color="#B00020" size="small" />
+                      ) : (
+                        <Text style={styles.cancelRequestText}>Cancel booking request</Text>
+                      )}
+                    </Pressable>
+                  </View>
                 ) : null}
-              </ScrollView>
+                </ScrollView>
             ) : null}
           </View>
         </View>
@@ -703,11 +908,51 @@ export default function BookingsScreen() {
           </View>
         </View>
       </Modal>
-    </ScrollView>
+
+      {bookingNotice ? (
+        <Animated.View
+          accessibilityRole="alert"
+          style={[
+            styles.bookingNotice,
+            {
+              opacity: bookingNoticeOpacity,
+              transform: [{
+                translateY: bookingNoticeOpacity.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [-14, 0],
+                }),
+              }],
+              top: insets.top + spacing.sm,
+            },
+          ]}
+        >
+          <View style={styles.bookingNoticeIcon}>
+            <Icon color="#FFFFFF" icon={CircleCheck} size={19} />
+          </View>
+          <Text style={styles.bookingNoticeText}>{bookingNotice}</Text>
+          <Pressable
+            accessibilityLabel="Dismiss confirmation"
+            accessibilityRole="button"
+            onPress={() => {
+              bookingNoticeAnimation.current?.stop();
+              setBookingNotice(null);
+              router.setParams({ bookingNotice: undefined });
+            }}
+            style={styles.bookingNoticeClose}
+          >
+            <Icon color="#FFFFFF" icon={X} size={18} />
+          </Pressable>
+        </Animated.View>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: colors.white,
+  },
   content: {
     padding: spacing.lg,
     paddingTop: spacing.xl,
@@ -1048,13 +1293,16 @@ const styles = StyleSheet.create({
   },
   modalScrim: {
     flex: 1,
-    justifyContent: 'flex-end',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.md,
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
   },
   modalContent: {
+    width: '100%',
+    maxWidth: 430,
     backgroundColor: colors.white,
-    borderTopLeftRadius: radii.lg * 2,
-    borderTopRightRadius: radii.lg * 2,
+    borderRadius: radii.lg,
     padding: spacing.lg,
     paddingBottom: spacing.xxl,
     maxHeight: '85%',
@@ -1117,6 +1365,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginBottom: spacing.sm,
   },
+  detailDistanceLabel: {
+    marginBottom: spacing.sm,
+    color: colors.textSecondary,
+    fontSize: 12,
+  },
   detailRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -1151,6 +1404,16 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
+  finalFareRow: {
+    marginTop: spacing.sm,
+    paddingTop: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  finalFareLabel: {
+    color: colors.black,
+    fontWeight: '700',
+  },
   cancelRequestButton: {
     minHeight: 46,
     alignItems: 'center',
@@ -1159,6 +1422,63 @@ const styles = StyleSheet.create({
     borderColor: '#B00020',
     borderRadius: radii.md,
     marginTop: spacing.sm,
+  },
+  detailActions: {
+    gap: spacing.sm,
+    paddingBottom: spacing.sm,
+  },
+  rescheduleButton: {
+    minHeight: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.black,
+    borderRadius: radii.md,
+    marginTop: spacing.sm,
+  },
+  rescheduleButtonText: {
+    color: colors.black,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  bookingNotice: {
+    position: 'absolute',
+    left: spacing.md,
+    right: spacing.md,
+    zIndex: 30,
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radii.lg,
+    backgroundColor: '#187A3D',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.22,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+  bookingNoticeIcon: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 15,
+    backgroundColor: '#0F6330',
+  },
+  bookingNoticeText: {
+    flex: 1,
+    color: colors.white,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  bookingNoticeClose: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cancelRequestText: {
     color: '#B00020',

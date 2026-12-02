@@ -13,6 +13,8 @@ export interface CreateBookingInput {
   stops: BookingLocationInput[];
   fareRouteToken: string;
   scheduledAt?: Date;
+  titaniumPoints?: number;
+  paymentMode?: 'CASH';
 }
 
 export interface FareSlabBreakdown {
@@ -38,6 +40,8 @@ export interface FareEstimate {
   distanceBreakdown?: FareSlabBreakdown[];
   isDevelopmentEstimate: false;
   expiresAt: string;
+  titaniumPointsRedeemed?: number;
+  titaniumDiscountAmount?: number;
 }
 
 export interface BookingRecord {
@@ -51,6 +55,8 @@ export interface BookingRecord {
   fareEstimate: FareEstimate;
   paymentMode: 'CASH';
   paymentStatus: string;
+  titaniumPointsRedeemed: number;
+  titaniumDiscountAmount: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -81,4 +87,10 @@ export interface BookingRepository {
   listBookings(customerId: string): Promise<BookingRecord[]>;
   getBooking(customerId: string, bookingId: string): Promise<BookingRecord | null>;
   cancelBooking(customerId: string, bookingId: string): Promise<BookingRecord | null>;
+  getTitaniumBalance(customerId: string): Promise<number>;
+  rescheduleBooking(
+    customerId: string,
+    bookingId: string,
+    data: CreateBookingRecordInput,
+  ): Promise<BookingRecord | null>;
 }

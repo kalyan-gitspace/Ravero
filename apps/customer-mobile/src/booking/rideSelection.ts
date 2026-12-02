@@ -4,7 +4,6 @@ export const RIDE_CATEGORIES = [
   'Auto',
   'Cab',
   'Rentals',
-  'Package',
   'Schedule',
   'Transport',
   'Machinery',
@@ -18,7 +17,6 @@ export const defaultServiceTypeByCategory: Record<RideCategory, RideServiceTypeC
   Auto: 'AUTO',
   Cab: 'CAB_ECO_NON_AC',
   Rentals: 'RENTALS',
-  Package: 'PACKAGE',
   Schedule: 'SCHEDULE',
   Transport: 'TRANSPORT',
   Machinery: 'MACHINERY',
@@ -29,7 +27,6 @@ export function getRideCategoryForServiceType(code: RideServiceTypeCode): RideCa
   if (code === 'AUTO') return 'Auto';
   if (code.startsWith('CAB')) return 'Cab';
   if (code === 'RENTALS') return 'Rentals';
-  if (code === 'PACKAGE') return 'Package';
   if (code === 'SCHEDULE') return 'Schedule';
   if (code === 'TRANSPORT') return 'Transport';
   if (code === 'MACHINERY') return 'Machinery';

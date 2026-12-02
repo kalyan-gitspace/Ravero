@@ -62,6 +62,7 @@ function toBookingRecord(booking: BookingWithRelations): BookingRecord {
       ...(stop.placeId ? { placeId: stop.placeId } : {}),
     })),
     scheduledAt: booking.scheduledAt,
+    // Platform fees and point discounts are separate saved rows and are exposed separately.
     fareEstimate: {
       currency: 'INR',
       distanceMeters: Number(booking.fareEstimate.distanceMeters),
@@ -69,24 +70,27 @@ function toBookingRecord(booking: BookingWithRelations): BookingRecord {
       estimatedDurationSeconds: booking.fareEstimate.estimatedDurationSeconds,
       estimatedDurationMinutes: booking.fareEstimate.estimatedDurationSeconds / 60,
       baseAmount: Number(booking.fareEstimate.baseFare),
-      distanceAmount: Math.max(
-        0,
-        Number(paymentRecord.amount) - Number(booking.fareEstimate.baseFare),
-      ),
+      distanceAmount: Number(booking.fareEstimate.distanceFare),
       timeAmount: Number(booking.fareEstimate.timeFare),
-      platformFeeAmount: 0,
+      platformFeeAmount: Number(
+        booking.fareEstimate.breakdowns.find((item) => item.label === 'Platform fee')?.amount ?? 0,
+      ),
       driverCommissionAmount: 0,
       totalAmount: Number(paymentRecord.amount),
       roundingPolicy: 'NEAREST_PAISE_HALF_UP_FINAL_TOTAL',
-      distanceBreakdown: booking.fareEstimate.breakdowns.map((breakdown) => ({
+      distanceBreakdown: booking.fareEstimate.breakdowns
+        .filter((breakdown) => breakdown.label !== 'Platform fee' && !breakdown.label.toLowerCase().includes('titanium points discount'))
+        .map((breakdown) => ({
         label: breakdown.label,
         amount: Number(breakdown.amount),
-      })),
+        })),
       isDevelopmentEstimate: false,
       expiresAt: (booking.fareEstimate.expiresAt ?? booking.fareEstimate.createdAt).toISOString(),
     },
     paymentMode: 'CASH',
     paymentStatus: paymentRecord.status,
+    titaniumPointsRedeemed: Number(booking.titaniumPointsRedeemed),
+    titaniumDiscountAmount: Number(booking.titaniumDiscountAmount),
     createdAt: booking.createdAt,
     updatedAt: booking.updatedAt,
   };
@@ -106,6 +110,18 @@ function isUniqueConstraintError(error: unknown): boolean {
 }
 
 export class PrismaBookingRepository implements BookingRepository {
+  async getTitaniumBalance(customerId: string): Promise<number> {
+    const account = await prisma.$transaction(async (transaction) => {
+      await transaction.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${customerId}::uuid FOR UPDATE`;
+      const existing = await transaction.titaniumAccount.findFirst({
+        where: { userId: customerId },
+      });
+      return existing ?? transaction.titaniumAccount.create({
+        data: { userId: customerId },
+      });
+    });
+    return Number(account.balance);
+  }
   async getActiveServiceType(code: string): Promise<ServiceTypeRecord | null> {
     return prisma.serviceType.findFirst({
       where: { code, active: true },
@@ -150,6 +166,38 @@ export class PrismaBookingRepository implements BookingRepository {
           return toBookingRecord(existing);
         }
 
+        const redeemedPoints = data.request.titaniumPoints ?? 0;
+        if (redeemedPoints > 0) {
+          const account = await transaction.titaniumAccount.findFirst({
+            where: { userId: data.customerId },
+          });
+          if (!account) {
+            throw new AppError(409, 'TITANIUM_POINTS_INSUFFICIENT', 'The Titanium Points balance is insufficient.');
+          }
+          const deducted = await transaction.titaniumAccount.updateMany({
+            where: { id: account.id, balance: { gte: redeemedPoints } },
+            data: { balance: { decrement: redeemedPoints } },
+          });
+          if (deducted.count !== 1) {
+            throw new AppError(409, 'TITANIUM_POINTS_INSUFFICIENT', 'The Titanium Points balance is insufficient.');
+          }
+          const updatedAccount = await transaction.titaniumAccount.findUnique({
+            where: { id: account.id },
+            select: { balance: true },
+          });
+          if (!updatedAccount) throw new AppError(500, 'TITANIUM_ACCOUNT_ERROR', 'Titanium account could not be updated.');
+          await transaction.titaniumTransaction.create({
+            data: {
+              titaniumAccountId: account.id,
+              userId: data.customerId,
+              type: 'REDEEM',
+              amount: redeemedPoints,
+              description: 'Titanium Points redeemed against ride booking.',
+              balanceAfter: updatedAccount.balance,
+            },
+          });
+        }
+
         const pickup = await transaction.savedAddress.create({
           data: {
             userId: data.customerId,
@@ -180,6 +228,8 @@ export class PrismaBookingRepository implements BookingRepository {
             serviceTypeId: data.serviceType.id,
             pickupAddressId: pickup.id,
             dropoffAddressId: dropoff.id,
+            titaniumPointsRedeemed: data.request.titaniumPoints ?? 0,
+            titaniumDiscountAmount: data.fareEstimate.titaniumDiscountAmount ?? 0,
             idempotencyKey: data.idempotencyKey,
             requestHash: data.requestHash,
             status: 'REQUESTED',
@@ -205,11 +255,25 @@ export class PrismaBookingRepository implements BookingRepository {
                 currency: data.fareEstimate.currency,
                 expiresAt: new Date(data.fareEstimate.expiresAt),
                 breakdowns: {
-                  create: (data.fareEstimate.distanceBreakdown ?? []).map((breakdown, index) => ({
-                    label: breakdown.label,
-                    amount: breakdown.amount,
-                    type: index === 0 ? 'BASE' : 'DISTANCE',
-                  })),
+                  create: [
+                    ...(data.fareEstimate.distanceBreakdown ?? []).map((breakdown, index) => ({
+                      label: breakdown.label,
+                      amount: breakdown.amount,
+                      type: index === 0 ? 'BASE' : 'DISTANCE',
+                    })),
+                    {
+                      label: 'Platform fee',
+                      amount: data.fareEstimate.platformFeeAmount,
+                      type: 'FEE',
+                    },
+                    ...(data.fareEstimate.titaniumDiscountAmount
+                      ? [{
+                          label: `${data.fareEstimate.titaniumPointsRedeemed} - Titanium points discount`,
+                          amount: -data.fareEstimate.titaniumDiscountAmount,
+                          type: 'DISCOUNT',
+                        }]
+                      : []),
+                  ],
                 },
               },
             },
@@ -272,7 +336,7 @@ export class PrismaBookingRepository implements BookingRepository {
     return prisma.$transaction(async (transaction) => {
       const booking = await transaction.booking.findFirst({
         where: { id: bookingId, customerId },
-        select: { id: true, status: true },
+        select: { id: true, status: true, titaniumPointsRedeemed: true },
       });
       if (!booking || booking.status !== 'REQUESTED') return null;
 
@@ -293,7 +357,179 @@ export class PrismaBookingRepository implements BookingRepository {
         where: { bookingId, status: 'PENDING' },
         data: { status: 'VOIDED' },
       });
+      if (Number(booking.titaniumPointsRedeemed) > 0) {
+        const account = await transaction.titaniumAccount.findFirst({ where: { userId: customerId } });
+        if (account) {
+          const restored = await transaction.titaniumAccount.update({
+            where: { id: account.id },
+            data: { balance: { increment: Number(booking.titaniumPointsRedeemed) } },
+          });
+          await transaction.titaniumTransaction.create({
+            data: {
+              titaniumAccountId: account.id,
+              userId: customerId,
+              type: 'REFUND',
+              amount: Number(booking.titaniumPointsRedeemed),
+              description: 'Titanium Points reversed after booking cancellation.',
+              balanceAfter: restored.balance,
+            },
+          });
+        }
+      }
       return toBookingRecord(updated);
+    });
+  }
+
+  async rescheduleBooking(
+    customerId: string,
+    bookingId: string,
+    data: CreateBookingRecordInput,
+  ): Promise<BookingRecord | null> {
+    return prisma.$transaction(async (transaction) => {
+      const current = await transaction.booking.findFirst({
+        where: { id: bookingId, customerId, status: 'REQUESTED', scheduledAt: { not: null } },
+        select: {
+          id: true,
+          serviceTypeId: true,
+          titaniumPointsRedeemed: true,
+        },
+      });
+      if (!current || current.serviceTypeId !== data.serviceType.id) return null;
+
+      const originalPoints = Number(current.titaniumPointsRedeemed);
+      const maximumDiscount = Number(data.fareEstimate.totalAmount.toFixed(2));
+      const retainedPoints = Math.min(originalPoints, Math.floor(maximumDiscount * 2 + 0.000001));
+      const refundedPoints = originalPoints - retainedPoints;
+      const pointsDiscount = Number((retainedPoints * 0.5).toFixed(2));
+      const finalFare = Math.max(
+        0,
+        Number((data.fareEstimate.totalAmount - pointsDiscount).toFixed(2)),
+      );
+
+      if (refundedPoints > 0) {
+        const account = await transaction.titaniumAccount.findFirst({
+          where: { userId: customerId },
+        });
+        if (!account) {
+          throw new AppError(409, 'TITANIUM_ACCOUNT_NOT_FOUND', 'Titanium Points account could not be found.');
+        }
+        const restored = await transaction.titaniumAccount.update({
+          where: { id: account.id },
+          data: { balance: { increment: refundedPoints } },
+        });
+        await transaction.titaniumTransaction.create({
+          data: {
+            titaniumAccountId: account.id,
+            userId: customerId,
+            type: 'REFUND',
+            amount: refundedPoints,
+            description: 'Unused Titanium Points refunded after fare changed during rescheduling.',
+            balanceAfter: restored.balance,
+          },
+        });
+      }
+
+      const pickup = await transaction.savedAddress.create({
+        data: {
+          userId: customerId,
+          label: 'Booking pickup',
+          addressLine: data.request.pickup.address,
+          city: 'Not specified',
+          state: 'Not specified',
+          latitude: data.request.pickup.latitude,
+          longitude: data.request.pickup.longitude,
+          placeId: data.request.pickup.placeId,
+        },
+      });
+      const dropoff = await transaction.savedAddress.create({
+        data: {
+          userId: customerId,
+          label: 'Booking drop-off',
+          addressLine: data.request.dropoff.address,
+          city: 'Not specified',
+          state: 'Not specified',
+          latitude: data.request.dropoff.latitude,
+          longitude: data.request.dropoff.longitude,
+          placeId: data.request.dropoff.placeId,
+        },
+      });
+
+      const changed = await transaction.booking.updateMany({
+        where: {
+          id: bookingId,
+          customerId,
+          status: 'REQUESTED',
+          scheduledAt: { not: null },
+        },
+        data: {
+          pickupAddressId: pickup.id,
+          dropoffAddressId: dropoff.id,
+          scheduledAt: data.request.scheduledAt,
+          titaniumPointsRedeemed: retainedPoints,
+          titaniumDiscountAmount: pointsDiscount,
+        },
+      });
+      if (changed.count !== 1) {
+        throw new AppError(409, 'BOOKING_NOT_RESCHEDULABLE', 'This scheduled booking can no longer be rescheduled.');
+      }
+
+      await transaction.bookingStop.deleteMany({ where: { bookingId } });
+      if (data.request.stops.length > 0) {
+        await transaction.bookingStop.createMany({
+          data: data.request.stops.map((stop, index) => ({
+            bookingId,
+            sequence: index + 1,
+            label: stop.label,
+            address: stop.address,
+            latitude: stop.latitude,
+            longitude: stop.longitude,
+            placeId: stop.placeId,
+          })),
+        });
+      }
+
+      await transaction.fareEstimate.update({
+        where: { bookingId },
+        data: {
+          distanceMeters: data.fareEstimate.distanceMeters,
+          estimatedDurationSeconds: data.fareEstimate.estimatedDurationSeconds,
+          baseFare: data.fareEstimate.baseAmount,
+          distanceFare: data.fareEstimate.distanceAmount,
+          timeFare: data.fareEstimate.timeAmount,
+          totalAmount: finalFare,
+          expiresAt: new Date(data.fareEstimate.expiresAt),
+          breakdowns: {
+            deleteMany: {},
+            create: [
+              ...(data.fareEstimate.distanceBreakdown ?? []).map((item, index) => ({
+                label: item.label,
+                amount: item.amount,
+                type: index === 0 ? 'BASE' : 'DISTANCE',
+              })),
+              { label: 'Platform fee', amount: data.fareEstimate.platformFeeAmount, type: 'FEE' },
+              ...(pointsDiscount > 0
+                ? [{
+                    label: `${retainedPoints} - Titanium points discount`,
+                    amount: -pointsDiscount,
+                    type: 'DISCOUNT',
+                  }]
+                : []),
+            ],
+          },
+        },
+      });
+      await transaction.paymentRecord.updateMany({
+        where: { bookingId, status: 'PENDING' },
+        data: { amount: finalFare },
+      });
+      await transaction.bookingStatusHistory.create({
+        data: { bookingId, status: 'REQUESTED', note: 'Customer rescheduled the scheduled ride.' },
+      });
+      const updated = await transaction.booking.findFirst({
+        where: { id: bookingId, customerId },
+        include: bookingIncludes,
+      });
+      return updated ? toBookingRecord(updated) : null;
     });
   }
 }

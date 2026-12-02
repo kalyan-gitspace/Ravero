@@ -1,11 +1,22 @@
 import { ArrowRight, Award, Sparkles } from 'lucide-react-native';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useCallback } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../../components/Icon';
+import { useTitaniumBalance } from '../../components/titanium/TitaniumBalanceContext';
 
 export default function RewardsScreen() {
   const insets = useSafeAreaInsets();
+  const { balance, refreshBalance } = useTitaniumBalance();
+  useFocusEffect(
+    useCallback(() => {
+      void refreshBalance().catch((error: unknown) => {
+        console.error('Could not refresh Titanium Points rewards balance.', error);
+      });
+    }, [refreshBalance]),
+  );
 
   return (
     <ScrollView
@@ -23,7 +34,7 @@ export default function RewardsScreen() {
         <Text style={styles.cardLabel}>TITANIUM MEMBERSHIP</Text>
         <Text style={styles.cardTitle}>More to look forward to.</Text>
         <Text style={styles.cardCopy}>
-          Rewards, benefits and membership details will be shared here.
+          Available balance · {balance === null ? 'Loading…' : `${balance} Ti points`}
         </Text>
       </View>
 
@@ -33,7 +44,7 @@ export default function RewardsScreen() {
         </View>
         <View style={styles.infoCopy}>
           <Text style={styles.infoTitle}>Your rewards</Text>
-          <Text style={styles.infoText}>Points and reward history are not connected in this demo.</Text>
+          <Text style={styles.infoText}>Your current Titanium Points balance is fetched from your account.</Text>
         </View>
         <Icon color={colors.textSecondary} icon={ArrowRight} size={17} />
       </View>

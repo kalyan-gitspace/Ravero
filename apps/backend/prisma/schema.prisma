@@ -333,6 +333,8 @@ model Booking {
   requestHash      String?       @db.Char(64)
   status           String        @default("REQUESTED") @db.VarChar(32)
   scheduledAt      DateTime?
+  titaniumPointsRedeemed Decimal @default(0) @db.Decimal(10, 2)
+  titaniumDiscountAmount Decimal @default(0) @db.Decimal(10, 2)
   startedAt        DateTime?
   completedAt      DateTime?
   createdAt        DateTime      @default(now())

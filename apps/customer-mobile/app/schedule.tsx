@@ -1,21 +1,19 @@
 import { ArrowLeft, ChevronLeft, ChevronRight, Clock3 } from 'lucide-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../components/Icon';
+import { useCustomerAuth } from '../components/auth/AuthProvider';
 import { useBookingSelection } from '../components/booking/BookingSelectionContext';
 import { useLocationSelection } from '../components/location/LocationSelectionContext';
+import { useTitaniumBalance } from '../components/titanium/TitaniumBalanceContext';
+import { ApiError, customerApi } from '../src/api/client';
+import type { BookingEstimate } from '../src/api/types';
+import { createRideBookingRequest, selectShortestValidRoute } from '../src/booking/ridePreview';
 
 const weekdays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-const scheduleTimes = Array.from({ length: 36 }, (_, index) => {
-  const totalMinutes = 6 * 60 + index * 30;
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
-});
-
 function isSameDay(first: Date, second: Date): boolean {
   return first.getFullYear() === second.getFullYear() &&
     first.getMonth() === second.getMonth() &&
@@ -33,9 +31,24 @@ export default function ScheduleRideScreen() {
     stops?: string;
     returnTo?: string;
     scheduledAt?: string;
+    rescheduleBookingId?: string;
+    serviceTypeCode?: string;
   }>();
   const { pickup, drop } = useLocationSelection();
-  const { selectedCategory, scheduledAt, setScheduledAt } = useBookingSelection();
+  const { customer } = useCustomerAuth();
+  const {
+    selectedCategory,
+    selectedServiceTypeCode,
+    paymentMethod,
+    scheduledAt,
+    fareRouteQuote,
+    setScheduledAt,
+  } = useBookingSelection();
+  const { refreshBalance } = useTitaniumBalance();
+  const [submitting, setSubmitting] = useState(false);
+  const submissionInFlight = useRef(false);
+  const idempotencyKey = useRef<string | null>(null);
+  const idempotencyRequest = useRef<string | null>(null);
   const savedDate = typeof params.scheduledAt === 'string'
     ? new Date(params.scheduledAt)
     : scheduledAt
@@ -52,10 +65,14 @@ export default function ScheduleRideScreen() {
       1,
     ),
   );
-  const [selectedTime, setSelectedTime] = useState(
-    () => hasSavedDate
-      ? `${String(savedDate.getHours()).padStart(2, '0')}:${String(savedDate.getMinutes()).padStart(2, '0')}`
-      : '',
+  const [hoursInput, setHoursInput] = useState(
+    () => hasSavedDate ? String(savedDate.getHours() % 12 || 12).padStart(2, '0') : '',
+  );
+  const [minutesInput, setMinutesInput] = useState(
+    () => hasSavedDate ? String(savedDate.getMinutes()).padStart(2, '0') : '',
+  );
+  const [meridiem, setMeridiem] = useState<'AM' | 'PM' | null>(
+    () => hasSavedDate ? (savedDate.getHours() >= 12 ? 'PM' : 'AM') : null,
   );
   const [error, setError] = useState<string | null>(null);
   const today = new Date();
@@ -80,43 +97,130 @@ export default function ScheduleRideScreen() {
     return scheduled.getTime() > currentTimestamp;
   };
 
-  const useSchedule = () => {
-    if (!selectedDate || !selectedTime || !isTimeInFuture(selectedDate, selectedTime)) {
+  const submitScheduledRide = async () => {
+    const hours = Number(hoursInput);
+    const minutes = Number(minutesInput);
+    if (
+      !selectedDate ||
+      !/^(0[1-9]|1[0-2])$/.test(hoursInput) ||
+      !/^[0-5][0-9]$/.test(minutesInput) ||
+      !meridiem
+    ) {
+      setError('Choose a valid date, hours, minutes and AM/PM.');
+      return;
+    }
+    const hour24 = meridiem === 'PM'
+      ? (hours % 12) + 12
+      : (hours % 12);
+    const time = `${String(hour24).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+    if (!isTimeInFuture(selectedDate, time)) {
       setError('Choose a future date and time.');
       return;
     }
-    const [hours, minutes] = selectedTime.split(':').map(Number);
     const scheduledDate = new Date(
       selectedDate.getFullYear(),
       selectedDate.getMonth(),
       selectedDate.getDate(),
-      hours,
+      hour24,
       minutes,
     );
     const value = scheduledDate.toISOString();
     setScheduledAt(value);
-    if (params.returnTo === 'ride-selection') {
-      router.back();
+    if (!pickup || !drop) {
+      setError('Please select pickup and destination locations.');
       return;
     }
-    if (pickup && drop) {
-      router.replace({
-        pathname: '/route-preview',
-        params: {
-          category: selectedCategory,
-          scheduledAt: value,
-          ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
-        },
-      });
+    if (paymentMethod !== 'CASH') {
+      setError('Cash is the only currently available payment method.');
       return;
+    }
+    if (submissionInFlight.current) return;
+    submissionInFlight.current = true;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const request = createRideBookingRequest(
+        selectedServiceTypeCode,
+        pickup,
+        drop,
+        typeof params.stops === 'string'
+          ? (() => {
+              try { return JSON.parse(params.stops) as never[]; } catch { return []; }
+            })()
+          : [],
+        value,
+      );
+      if (!request) throw new Error('This ride category is not available.');
+      const getFreshRouteToken = async () => {
+        const routes = await customerApi.computeRoute(
+          { latitude: pickup.latitude, longitude: pickup.longitude },
+          { latitude: drop.latitude, longitude: drop.longitude },
+        );
+        const route = selectShortestValidRoute(routes);
+        if (!route) throw new Error('Could not calculate a valid route.');
+        return route.fareRouteToken;
+      };
+      const reusableRouteToken =
+        fareRouteQuote &&
+        customer?.id &&
+        fareRouteQuote.customerId === customer.id &&
+        Date.parse(fareRouteQuote.expiresAt) > Date.now() &&
+        fareRouteQuote.pickup.latitude === pickup.latitude &&
+        fareRouteQuote.pickup.longitude === pickup.longitude &&
+        fareRouteQuote.dropoff.latitude === drop.latitude &&
+        fareRouteQuote.dropoff.longitude === drop.longitude
+        ? fareRouteQuote.token
+        : undefined;
+      const canReuseQuote = reusableRouteToken !== undefined;
+      let routeToken = reusableRouteToken ?? await getFreshRouteToken();
+      let estimate: BookingEstimate;
+      try {
+        estimate = await customerApi.estimateBooking(request, routeToken);
+      } catch (estimateError) {
+        if (!canReuseQuote || !(estimateError instanceof ApiError) || estimateError.code !== 'FARE_ROUTE_QUOTE_EXPIRED') {
+          throw estimateError;
+        }
+        routeToken = await getFreshRouteToken();
+        estimate = await customerApi.estimateBooking(request, routeToken);
+      }
+      if (!Number.isFinite(estimate.totalAmount) || estimate.totalAmount < 0) {
+        throw new Error('Could not validate the scheduled ride fare.');
+      }
+      if (params.rescheduleBookingId) {
+        router.replace({
+          pathname: '/route-preview',
+          params: {
+            category: selectedCategory,
+            scheduledAt: value,
+            rescheduleBookingId: params.rescheduleBookingId,
+            ...(params.serviceTypeCode ? { serviceTypeCode: params.serviceTypeCode } : {}),
+            ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
+          },
+        });
+        return;
+      }
+      const requestFingerprint = JSON.stringify(request);
+      if (idempotencyRequest.current !== requestFingerprint) {
+        idempotencyRequest.current = requestFingerprint;
+        idempotencyKey.current = `scheduled-${Date.now()}-${Math.random().toString(36).slice(2, 14)}`;
+      }
+      if (!idempotencyKey.current) throw new Error('Could not prepare the scheduled ride request.');
+      await customerApi.createBooking(request, routeToken, idempotencyKey.current);
+      idempotencyKey.current = null;
+      idempotencyRequest.current = null;
+      void refreshBalance().catch((balanceError: unknown) => {
+        console.error('Scheduled ride was saved, but Titanium Points could not be refreshed.', balanceError);
+      });
+    } catch (submissionError) {
+      setError(submissionError instanceof Error ? submissionError.message : 'Could not schedule this ride.');
+      return;
+    } finally {
+      submissionInFlight.current = false;
+      setSubmitting(false);
     }
     router.replace({
-      pathname: '/(tabs)',
-      params: {
-        scheduledAt: value,
-        ...(typeof params.destination === 'string' ? { destination: params.destination } : {}),
-        ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
-      },
+      pathname: '/(tabs)/bookings',
+      params: { bookingNotice: 'scheduled' },
     });
   };
 
@@ -183,7 +287,6 @@ export default function ScheduleRideScreen() {
                   onPress={() => {
                     setSelectedDate(date);
                     setError(null);
-                    if (!isSameDay(date, todayAtMidnight)) setSelectedTime('10:00');
                   }}
                   style={[
                     styles.dayCell,
@@ -213,50 +316,93 @@ export default function ScheduleRideScreen() {
             <Icon color={colors.textSecondary} icon={Clock3} size={17} />
             <Text style={styles.sectionTitle}>Select a time</Text>
           </View>
-          <View style={styles.timeGrid}>
-            {scheduleTimes.map((time) => {
-              const disabled = !selectedDate || !isTimeInFuture(selectedDate, time);
-              const selected = selectedTime === time;
-              return (
+          <View style={styles.timeRow}>
+            <View style={styles.timeInputCard}>
+              <TextInput
+                accessibilityLabel="Hours"
+                keyboardType="number-pad"
+                maxLength={2}
+                value={hoursInput}
+                onChangeText={(value) => {
+                  const digits = value.replace(/[^0-9]/g, '').slice(0, 2);
+                  if (digits.length === 2 && (Number(digits) < 1 || Number(digits) > 12)) return;
+                  setHoursInput(digits);
+                  setError(null);
+                }}
+                placeholder="00"
+                style={styles.timeInput}
+              />
+              <Text style={styles.timeSeparator}>:</Text>
+              <TextInput
+                accessibilityLabel="Minutes"
+                keyboardType="number-pad"
+                maxLength={2}
+                value={minutesInput}
+                onChangeText={(value) => {
+                  const digits = value.replace(/[^0-9]/g, '').slice(0, 2);
+                  if (
+                    (digits.length === 1 && Number(digits) > 5) ||
+                    (digits.length === 2 && Number(digits) > 59)
+                  ) return;
+                  setMinutesInput(digits);
+                  setError(null);
+                }}
+                placeholder="00"
+                style={styles.timeInput}
+              />
+            </View>
+            <View style={styles.meridiemRow}>
+              {(['AM', 'PM'] as const).map((value) => (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityState={{ disabled, selected }}
-                  disabled={disabled}
-                  key={time}
+                  accessibilityState={{ selected: meridiem === value }}
+                  key={value}
                   onPress={() => {
-                    setSelectedTime(time);
+                    setMeridiem(value);
                     setError(null);
                   }}
-                  style={[
-                    styles.timeOption,
-                    selected && styles.timeSelected,
-                    disabled && styles.timeDisabled,
-                  ]}
+                  style={[styles.meridiemButton, meridiem === value && styles.meridiemSelected]}
                 >
-                  <Text style={[styles.timeText, selected && styles.timeTextSelected]}>
-                    {time}
+                  <Text style={[styles.meridiemText, meridiem === value && styles.meridiemTextSelected]}>
+                    {value}
                   </Text>
                 </Pressable>
-              );
-            })}
+              ))}
+            </View>
           </View>
         </View>
-        {selectedDate && selectedTime ? (
+        <View style={styles.paymentSection}>
+          <Text style={styles.sectionTitle}>Payment method</Text>
+          <Pressable accessibilityRole="radio" accessibilityState={{ selected: true }} style={styles.paymentOption}>
+            <View style={styles.paymentRadioSelected} />
+            <Text style={styles.paymentText}>Cash</Text>
+          </Pressable>
+          <View style={[styles.paymentOption, styles.paymentDisabled]}>
+            <View style={styles.paymentRadio} />
+            <Text style={styles.paymentText}>QR Code – Scan & Pay</Text>
+            <Text style={styles.comingSoon}>Coming soon</Text>
+          </View>
+        </View>
+        {selectedDate && hoursInput && minutesInput && meridiem ? (
           <Text style={styles.summary}>
-            Selected: {selectedDate.toLocaleDateString()} at {selectedTime}
+            Selected: {selectedDate.toLocaleDateString()} at {hoursInput}:{minutesInput} {meridiem}
           </Text>
         ) : null}
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         <Pressable
           accessibilityRole="button"
-          disabled={!selectedDate || !selectedTime}
-          onPress={useSchedule}
+          disabled={submitting || !selectedDate || !hoursInput || !minutesInput || !meridiem}
+          onPress={() => void submitScheduledRide()}
           style={[
             styles.button,
-            (!selectedDate || !selectedTime) && styles.buttonDisabled,
+            (submitting || !selectedDate || !hoursInput || !minutesInput || !meridiem) && styles.buttonDisabled,
           ]}
         >
-          <Text style={styles.buttonText}>Use this schedule</Text>
+          {submitting
+            ? <ActivityIndicator color={colors.white} size="small" />
+            : <Text style={styles.buttonText}>
+                {params.rescheduleBookingId ? 'Confirm reschedule' : 'Schedule Ride'}
+              </Text>}
         </Pressable>
       </ScrollView>
     </SafeAreaView>
@@ -370,6 +516,112 @@ const styles = StyleSheet.create({
   },
   timeSection: {
     marginTop: spacing.lg,
+  },
+  timeInputCard: {
+    minHeight: 56,
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+  },
+  timeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  timeInputGroup: {
+    width: '70%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timeInput: {
+    width: 62,
+    height: 42,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+    textAlign: 'center',
+    color: colors.black,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  timeSeparator: {
+    width: 24,
+    textAlign: 'center',
+    color: colors.black,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  meridiemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  meridiemButton: {
+    width: 54,
+    height: 54,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+  },
+  meridiemSelected: {
+    borderColor: colors.black,
+    backgroundColor: colors.black,
+  },
+  meridiemText: {
+    color: colors.black,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  meridiemTextSelected: {
+    color: colors.white,
+  },
+  paymentSection: {
+    gap: spacing.sm,
+    marginTop: spacing.lg,
+  },
+  paymentOption: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+  },
+  paymentDisabled: {
+    opacity: 0.5,
+  },
+  paymentRadio: {
+    width: 18,
+    height: 18,
+    borderWidth: 1,
+    borderColor: colors.textSecondary,
+    borderRadius: 9,
+  },
+  paymentRadioSelected: {
+    width: 18,
+    height: 18,
+    borderWidth: 5,
+    borderColor: colors.black,
+    borderRadius: 9,
+  },
+  paymentText: {
+    color: colors.black,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  comingSoon: {
+    marginLeft: 'auto',
+    color: colors.textSecondary,
+    fontSize: 10,
   },
   sectionHeading: {
     flexDirection: 'row',

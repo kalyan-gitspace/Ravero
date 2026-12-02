@@ -8,6 +8,7 @@ import { AuthProvider, useCustomerAuth } from './auth/AuthProvider';
 import { AuthNavigator } from './auth/AuthNavigator';
 import { LocationSelectionProvider } from './location/LocationSelectionContext';
 import { BookingSelectionProvider } from './booking/BookingSelectionContext';
+import { TitaniumBalanceProvider } from './titanium/TitaniumBalanceContext';
 
 void SplashScreen.preventAutoHideAsync().catch((error: unknown) => {
   console.error('Could not hold the native RAVERO splash screen.', error);
@@ -72,14 +73,16 @@ function AppContent() {
   return (
     <>
       <StatusBar hidden={splashVisible} style={splashVisible ? 'light' : 'dark'} />
-      <BookingSelectionProvider>
-        <LocationSelectionProvider>
-          <Stack
-            screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }}
-          />
-          <AuthNavigator />
-        </LocationSelectionProvider>
-      </BookingSelectionProvider>
+      <TitaniumBalanceProvider>
+        <BookingSelectionProvider>
+          <LocationSelectionProvider>
+            <Stack
+              screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }}
+            />
+            <AuthNavigator />
+          </LocationSelectionProvider>
+        </BookingSelectionProvider>
+      </TitaniumBalanceProvider>
       {splashVisible ? (
         <View onLayout={hideNativeSplash} style={styles.splash}>
           <Animated.View style={[styles.logoFrame, { opacity }]}>

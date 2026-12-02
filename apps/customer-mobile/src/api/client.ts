@@ -30,6 +30,8 @@ export class ApiError extends Error {
   }
 }
 
+const API_REQUEST_TIMEOUT_MS = 20_000;
+
 class CustomerApiClient {
   private accessToken: string | null = null;
   private refreshInFlight: Promise<AuthTokenResponse> | null = null;
@@ -110,6 +112,11 @@ class CustomerApiClient {
     return result.estimate;
   }
 
+  async getTitaniumBalance(): Promise<number> {
+    const result = await this.request<{ balance: number }>('/api/v1/customer/bookings/titanium-balance');
+    return result.balance;
+  }
+
   async createBooking(
     request: BookingRequest,
     fareRouteToken: string,
@@ -120,6 +127,21 @@ class CustomerApiClient {
       headers: { 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify({ ...request, fareRouteToken }),
     });
+    return result.booking;
+  }
+
+  async rescheduleBooking(
+    bookingId: string,
+    request: BookingRequest,
+    fareRouteToken: string,
+  ): Promise<CustomerBooking> {
+    const result = await this.request<{ booking: CustomerBooking }>(
+      `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/reschedule`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ ...request, fareRouteToken }),
+      },
+    );
     return result.booking;
   }
 
@@ -294,9 +316,12 @@ class CustomerApiClient {
     allowRefresh = true,
   ): Promise<T> {
     let response: Response;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), API_REQUEST_TIMEOUT_MS);
     try {
       response = await fetch(`${apiConfig.baseUrl}${path}`, {
         ...init,
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           ...(this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {}),
@@ -304,6 +329,13 @@ class CustomerApiClient {
         },
       });
     } catch (error) {
+      if (controller.signal.aborted) {
+        throw new ApiError(
+          'RAVERO took too long to respond. Please retry the request.',
+          0,
+          'REQUEST_TIMEOUT',
+        );
+      }
       if (__DEV__) {
         console.warn('RAVERO API request failed.', {
           path,
@@ -316,6 +348,8 @@ class CustomerApiClient {
           ? 'Could not connect to RAVERO. Check that the local backend is running and that the browser allows this local connection.'
           : 'Could not connect to RAVERO. Check that the backend is running and the development API address is correct.';
       throw new ApiError(message, 0, 'NETWORK_ERROR');
+    } finally {
+      clearTimeout(timeoutId);
     }
 
     if (response.status === 401 && allowRefresh) {

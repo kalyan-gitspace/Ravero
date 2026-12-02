@@ -5,9 +5,10 @@ import { Icon } from '../Icon';
 
 interface TitaniumCardProps {
   onPress: () => void;
+  balance: number | null;
 }
 
-export function TitaniumCard({ onPress }: TitaniumCardProps) {
+export function TitaniumCard({ onPress, balance }: TitaniumCardProps) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -24,6 +25,9 @@ export function TitaniumCard({ onPress }: TitaniumCardProps) {
       <Text style={styles.title}>A little more from every ride.</Text>
       <Text style={styles.description}>
         Discover Titanium rewards and see what you can earn.
+      </Text>
+      <Text style={styles.balance}>
+        Available balance · {balance === null ? 'Loading…' : `${balance} Ti points`}
       </Text>
       <View style={styles.link}>
         <Text style={styles.linkText}>Explore Titanium</Text>
@@ -73,6 +77,12 @@ const styles = StyleSheet.create({
     color: '#C4C4C4',
     fontSize: 13,
     lineHeight: 19,
+  },
+  balance: {
+    marginTop: spacing.sm,
+    color: '#E1E1E1',
+    fontSize: 12,
+    fontWeight: '600',
   },
   link: {
     alignSelf: 'flex-start',

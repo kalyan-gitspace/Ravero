@@ -85,7 +85,6 @@ async function main() {
     { code: 'CAB_XL_NON_AC', name: 'Ravero-XL Non AC', description: 'Cab Tariff V3.0' },
     { code: 'CAB_XL_AC', name: 'Ravero-XL AC', description: 'Cab Tariff V3.0' },
     { code: 'RENTALS', name: 'Rentals', description: 'Rental service request' },
-    { code: 'PACKAGE', name: 'Package', description: 'Package delivery request' },
     { code: 'SCHEDULE', name: 'Schedule', description: 'Scheduled ride request' },
     { code: 'TRANSPORT', name: 'Transport', description: 'Transport service request' },
     { code: 'MACHINERY', name: 'Machinery', description: 'Machinery service request' },
@@ -145,6 +144,52 @@ async function main() {
       description: 'Platform display name',
     },
   });
+
+  const titaniumTestUser = await prisma.user.findUnique({
+    where: { phone: '+919876543210' },
+  });
+  if (titaniumTestUser) {
+    await prisma.$transaction(async (transaction) => {
+      let account = await transaction.titaniumAccount.findFirst({
+        where: { userId: titaniumTestUser.id },
+      });
+      if (!account) {
+        account = await transaction.titaniumAccount.create({
+          data: {
+            userId: titaniumTestUser.id,
+            balance: 0,
+            lifetimePoints: 0,
+            tier: 'STANDARD',
+          },
+        });
+      }
+
+      const ledgerDescription = 'Development test credit: 100 Titanium Points';
+      const existingCredit = await transaction.titaniumTransaction.findFirst({
+        where: { userId: titaniumTestUser.id, description: ledgerDescription },
+        select: { id: true },
+      });
+      if (!existingCredit) {
+        const updated = await transaction.titaniumAccount.update({
+          where: { id: account.id },
+          data: {
+            balance: { increment: 100 },
+            lifetimePoints: { increment: 100 },
+          },
+        });
+        await transaction.titaniumTransaction.create({
+          data: {
+            titaniumAccountId: account.id,
+            userId: titaniumTestUser.id,
+            type: 'CREDIT',
+            amount: 100,
+            description: ledgerDescription,
+            balanceAfter: updated.balance,
+          },
+        });
+      }
+    });
+  }
 }
 
 main()

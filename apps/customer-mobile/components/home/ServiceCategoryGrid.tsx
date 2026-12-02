@@ -54,13 +54,6 @@ const categories: {
     imageOffsetY: 0,
   },
   {
-    name: 'Package',
-    image: require('../../assets/category-package.jpeg'),
-    imageScale: 1.18,
-    imageOffsetX: 0,
-    imageOffsetY: 0,
-  },
-  {
     name: 'Schedule',
     image: require('../../assets/category-schedule.jpeg'),
     imageScale: 1.8,
