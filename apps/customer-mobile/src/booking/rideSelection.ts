@@ -16,7 +16,7 @@ export type RideServiceTypeCode = BookingRequest['serviceTypeCode'];
 export const defaultServiceTypeByCategory: Record<RideCategory, RideServiceTypeCode> = {
   Auto: 'AUTO',
   Cab: 'CAB_ECO_NON_AC',
-  Rentals: 'RENTALS',
+  Rentals: 'CAB_ECO_NON_AC',
   Schedule: 'SCHEDULE',
   Transport: 'TRANSPORT',
   Machinery: 'MACHINERY',

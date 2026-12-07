@@ -1,24 +1,94 @@
 import { ArrowLeft, Award, Sparkles } from 'lucide-react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../components/Icon';
+import { useCustomerAuth } from '../components/auth/AuthProvider';
 import { useBookingSelection } from '../components/booking/BookingSelectionContext';
+import { useLocationSelection } from '../components/location/LocationSelectionContext';
 import { useTitaniumBalance } from '../components/titanium/TitaniumBalanceContext';
 import { TitaniumRedemptionControls } from '../components/titanium/TitaniumRedemptionControls';
+import { TitaniumRedemptionToast } from '../components/titanium/TitaniumRedemptionToast';
+import { customerApi } from '../src/api/client';
+import type { BookingEstimate } from '../src/api/types';
+import { createRideBookingRequest, selectShortestValidRoute } from '../src/booking/ridePreview';
 
 export default function TitaniumPointsScreen() {
   const router = useRouter();
+  const { customer } = useCustomerAuth();
+  const { pickup, drop } = useLocationSelection();
   const { balance, refreshBalance } = useTitaniumBalance();
   const {
     selectedServiceTypeCode,
     titaniumPointsByServiceType,
+    scheduledAt,
+    fareRouteQuote,
+    rentalMode,
+    rentalTripType,
     setTitaniumPointsForServiceType,
   } = useBookingSelection();
   const [balanceError, setBalanceError] = useState<string | null>(null);
+  const [fareEstimate, setFareEstimate] = useState<BookingEstimate | null>(null);
+  const [fareError, setFareError] = useState<string | null>(null);
+  const [fareLoading, setFareLoading] = useState(false);
+  const [redemptionToast, setRedemptionToast] = useState<{ id: number; points: number } | null>(null);
+  const toastSequence = useRef(0);
   const appliedPoints = titaniumPointsByServiceType[selectedServiceTypeCode] ?? 0;
+
+  const confirmRedemption = async (points: number) => {
+    let applied = points;
+    if (pickup && drop) {
+      const request = createRideBookingRequest(
+        selectedServiceTypeCode,
+        pickup,
+        drop,
+        [],
+        scheduledAt ?? undefined,
+        rentalMode,
+        rentalTripType,
+      );
+      if (!request) throw new Error('Choose a supported ride category to apply Titanium Points.');
+
+      const quoteMatches =
+        fareRouteQuote &&
+        customer?.id &&
+        fareRouteQuote.customerId === customer.id &&
+        Date.parse(fareRouteQuote.expiresAt) > Date.now() &&
+        fareRouteQuote.pickup.latitude === pickup.latitude &&
+        fareRouteQuote.pickup.longitude === pickup.longitude &&
+        fareRouteQuote.dropoff.latitude === drop.latitude &&
+        fareRouteQuote.dropoff.longitude === drop.longitude;
+      let routeToken = quoteMatches ? fareRouteQuote.token : null;
+      if (!routeToken) {
+        const routes = await customerApi.computeRoute(
+          { latitude: pickup.latitude, longitude: pickup.longitude },
+          { latitude: drop.latitude, longitude: drop.longitude },
+        );
+        routeToken = selectShortestValidRoute(routes)?.fareRouteToken ?? null;
+      }
+      if (!routeToken) throw new Error('Could not calculate a valid route.');
+      const estimate = await customerApi.estimateBooking({
+        ...request,
+        titaniumPoints: points,
+        paymentMode: 'CASH',
+      }, routeToken);
+      if (
+        !Number.isSafeInteger(estimate.titaniumPointsRedeemed) ||
+        !estimate.titaniumPointsRedeemed ||
+        estimate.titaniumPointsRedeemed < 1
+      ) {
+        throw new Error('The fare service did not apply Titanium Points to this estimate.');
+      }
+      applied = estimate.titaniumPointsRedeemed;
+    }
+
+    setTitaniumPointsForServiceType(selectedServiceTypeCode, applied);
+    setRedemptionToast({ id: ++toastSequence.current, points: applied });
+    return applied;
+  };
+
   useFocusEffect(
     useCallback(() => {
       setBalanceError(null);
@@ -31,8 +101,89 @@ export default function TitaniumPointsScreen() {
     }, [refreshBalance]),
   );
 
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve()
+      .then(async () => {
+        if (!active) return;
+        setFareEstimate(null);
+        setFareError(null);
+        setFareLoading(Boolean(pickup && drop));
+
+        if (!pickup || !drop) return;
+
+        const request = createRideBookingRequest(
+          selectedServiceTypeCode,
+          pickup,
+          drop,
+          [],
+          scheduledAt ?? undefined,
+          rentalMode,
+          rentalTripType,
+        );
+        if (!request) throw new Error('Choose a supported ride category to preview its fare.');
+
+        const routeQuoteMatches =
+          fareRouteQuote &&
+          customer?.id &&
+          fareRouteQuote.customerId === customer.id &&
+          Date.parse(fareRouteQuote.expiresAt) > Date.now() &&
+          fareRouteQuote.pickup.latitude === pickup.latitude &&
+          fareRouteQuote.pickup.longitude === pickup.longitude &&
+          fareRouteQuote.dropoff.latitude === drop.latitude &&
+          fareRouteQuote.dropoff.longitude === drop.longitude;
+        let routeToken = routeQuoteMatches ? fareRouteQuote.token : null;
+        if (!routeToken) {
+          const routes = await customerApi.computeRoute(
+            { latitude: pickup.latitude, longitude: pickup.longitude },
+            { latitude: drop.latitude, longitude: drop.longitude },
+          );
+          routeToken = selectShortestValidRoute(routes)?.fareRouteToken ?? null;
+        }
+        if (!routeToken) throw new Error('Could not calculate a valid route.');
+        const estimate = await customerApi.estimateBooking({
+          ...request,
+          ...(appliedPoints > 0
+            ? { titaniumPoints: appliedPoints, paymentMode: 'CASH' as const }
+            : {}),
+        }, routeToken);
+        if (active) setFareEstimate(estimate);
+      })
+      .catch((error: unknown) => {
+        if (active) setFareError(error instanceof Error ? error.message : 'Could not load the fare.');
+      })
+      .finally(() => {
+        if (active) setFareLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    appliedPoints,
+    customer?.id,
+    drop,
+    fareRouteQuote,
+    pickup,
+    rentalMode,
+    rentalTripType,
+    scheduledAt,
+    selectedServiceTypeCode,
+  ]);
+
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
+      {redemptionToast ? (
+        <TitaniumRedemptionToast
+          key={redemptionToast.id}
+          points={redemptionToast.points}
+          onDismiss={() =>
+            setRedemptionToast((current) =>
+              current?.id === redemptionToast.id ? null : current,
+            )
+          }
+        />
+      ) : null}
       <View style={styles.header}>
         <Pressable
           accessibilityLabel="Back"
@@ -72,20 +223,47 @@ export default function TitaniumPointsScreen() {
         <Text style={styles.note}>
           1 Ti point is worth ₹0.50 when applied to a ride.
         </Text>
+        <View style={styles.fareCard}>
+          <Text style={styles.fareHeading}>Booking fare</Text>
+          {fareLoading ? (
+            <Text style={styles.fareMessage}>Calculating the latest fare…</Text>
+          ) : fareEstimate ? (
+            <>
+              <View style={styles.fareRow}>
+                <Text style={styles.fareLabel}>Fare before discount</Text>
+                <Text style={styles.fareValue}>
+                  ₹{(fareEstimate.totalAmount + (fareEstimate.titaniumDiscountAmount ?? 0)).toFixed(2)}
+                </Text>
+              </View>
+              {fareEstimate.titaniumDiscountAmount ? (
+                <View style={styles.fareRow}>
+                  <Text style={styles.fareLabel}>Titanium Points discount</Text>
+                  <Text style={styles.fareDiscount}>
+                    −₹{fareEstimate.titaniumDiscountAmount.toFixed(2)}
+                  </Text>
+                </View>
+              ) : null}
+              <View style={[styles.fareRow, styles.fareTotalRow]}>
+                <Text style={styles.fareTotalLabel}>Revised payable fare</Text>
+                <Text style={styles.fareTotalValue}>₹{fareEstimate.totalAmount.toFixed(2)}</Text>
+              </View>
+            </>
+          ) : (
+            <Text accessibilityRole={fareError ? 'alert' : undefined} style={styles.fareMessage}>
+              {fareError ?? 'Select a pickup and destination to preview your revised fare.'}
+            </Text>
+          )}
+        </View>
         <TitaniumRedemptionControls
-          key={`${selectedServiceTypeCode}-${appliedPoints}`}
           availablePoints={balance}
           balanceError={balanceError}
           appliedPoints={appliedPoints}
           variant="wallet"
-          onConfirm={(points) => {
-            setTitaniumPointsForServiceType(selectedServiceTypeCode, points);
-            router.back();
-          }}
+          onConfirm={confirmRedemption}
           onCancel={() => router.back()}
           onRemove={() => {
             setTitaniumPointsForServiceType(selectedServiceTypeCode, 0);
-            router.back();
+            setRedemptionToast(null);
           }}
         />
       </ScrollView>
@@ -196,6 +374,61 @@ const styles = StyleSheet.create({
   },
   note: {
     marginTop: spacing.md,
+    color: colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  fareCard: {
+    gap: spacing.sm,
+    marginTop: spacing.lg,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+  },
+  fareHeading: {
+    color: colors.black,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  fareRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  fareLabel: {
+    flex: 1,
+    color: colors.textSecondary,
+    fontSize: 12,
+  },
+  fareValue: {
+    color: colors.black,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  fareDiscount: {
+    color: colors.black,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  fareTotalRow: {
+    marginTop: spacing.xs,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  fareTotalLabel: {
+    flex: 1,
+    color: colors.black,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  fareTotalValue: {
+    color: colors.black,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  fareMessage: {
     color: colors.textSecondary,
     fontSize: 12,
     lineHeight: 18,

@@ -56,6 +56,13 @@ export function isSupportedRideCategory(code: RideServiceTypeCode): boolean {
     code === 'CAB_XL_AC';
 }
 
+export function shouldUseRentalTariff(
+  code: RideServiceTypeCode,
+  rentalMode: boolean,
+): boolean {
+  return rentalMode && code.startsWith('CAB_');
+}
+
 export function selectShortestValidRoute(routes: MapRoute[]): MapRoute | null {
   const validRoutes = routes.filter((route) => {
     if (
@@ -96,6 +103,8 @@ export function createRideBookingRequest(
   drop: SelectedLocation,
   stops: BookingLocation[],
   scheduledAt?: string,
+  rental = false,
+  rentalTripType: 'ONE_WAY' | 'ROUND_TRIP' = 'ONE_WAY',
 ): BookingRequest | null {
   if (!isSupportedRideCategory(serviceTypeCode) || areSameRideCoordinates(pickup, drop)) {
     return null;
@@ -114,6 +123,8 @@ export function createRideBookingRequest(
     pickup: toBookingLocation(pickup),
     dropoff: toBookingLocation(drop),
     stops,
+    ...(rental ? { rental: true } : {}),
+    ...(rental ? { rentalTripType } : {}),
     ...(scheduledAt ? { scheduledAt } : {}),
   };
 }

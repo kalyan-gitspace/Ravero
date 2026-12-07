@@ -45,6 +45,7 @@ export interface DriverProfileUpdate {
     color: string;
     plateNumber: string;
     registrationNumber: string;
+    serviceTypeCode?: string;
   };
 }
 
@@ -60,6 +61,9 @@ export interface DriverCoordinates {
 
 export interface DriverRideRequest {
   id: string;
+  isRental: boolean;
+  rentalTripType: 'ONE_WAY' | 'ROUND_TRIP';
+  serviceTypeName: string;
   pickup: { label: string; address: string; latitude: number; longitude: number };
   dropoff: { label: string; address: string; latitude: number; longitude: number };
   distanceMeters: number;
@@ -80,10 +84,23 @@ export interface DriverRideRecord {
   distanceKm: number;
   estimatedDurationMinutes: number;
   estimatedFare: number;
+  isRental: boolean;
+  rentalTripType: 'ONE_WAY' | 'ROUND_TRIP';
+  waitingSessions: {
+    id: string;
+    status: string;
+    requestedAt: Date;
+    acceptedAt: Date | null;
+    endedAt: Date | null;
+    durationSeconds: number;
+    chargeAmount: number;
+  }[];
   paymentStatus: string;
   createdAt: Date;
   completedAt: Date | null;
 }
+
+export type RentalWaitingAction = 'ACCEPT' | 'DECLINE' | 'RESUME';
 
 export interface DriverFareActivationRecord {
   bookingId: string;
@@ -151,6 +168,21 @@ export interface DriverRepository {
     bookingId: string,
     status: string,
     allowedFrom: string[],
+    now: Date,
+  ): Promise<DriverRideRecord>;
+  respondToRentalWaiting(
+    userId: string,
+    bookingId: string,
+    waitingSessionId: string,
+    action: RentalWaitingAction,
+    now: Date,
+  ): Promise<DriverRideRecord['waitingSessions'][number]>;
+  finalizeRentalFare(
+    userId: string,
+    bookingId: string,
+    actualDistanceMeters: number,
+    tollsAmount: number,
+    parkingAmount: number,
     now: Date,
   ): Promise<DriverRideRecord>;
   activateAirConditioning(

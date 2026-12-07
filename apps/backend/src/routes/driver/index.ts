@@ -31,6 +31,15 @@ const profileSchema = z
         color: z.string().trim().min(1).max(64),
         plateNumber: z.string().trim().min(3).max(32),
         registrationNumber: z.string().trim().min(3).max(64),
+        serviceTypeCode: z.enum([
+          'AUTO',
+          'CAB_ECO_NON_AC',
+          'CAB_ECO_AC',
+          'CAB_PREMIUM_NON_AC',
+          'CAB_PREMIUM_AC',
+          'CAB_XL_NON_AC',
+          'CAB_XL_AC',
+        ]).optional(),
       })
       .optional(),
   })
@@ -48,6 +57,16 @@ const rideStatusSchema = z.object({
 
 const acActivationSchema = z.object({
   distanceTravelledMeters: z.number().int().min(0).max(10_000_000),
+});
+
+const rentalFareSchema = z.object({
+  actualDistanceMeters: z.number().int().positive().max(10_000_000),
+  tollsAmount: z.number().finite().min(0).max(1_000_000),
+  parkingAmount: z.number().finite().min(0).max(1_000_000),
+});
+
+const rentalWaitingActionSchema = z.object({
+  action: z.enum(['ACCEPT', 'DECLINE', 'RESUME']),
 });
 
 function requireDriverId(request: Request): string {
@@ -164,6 +183,38 @@ export function createDriverRouter(
     );
     response.json({ success: true, data: { activation } });
   });
+
+  router.patch(
+    '/rides/:bookingId/waiting-sessions/:waitingSessionId',
+    validateBody(rentalWaitingActionSchema),
+    async (request, response) => {
+      const { action } = request.body as z.infer<typeof rentalWaitingActionSchema>;
+      const waitingSession = await driverService.respondToRentalWaiting(
+        requireDriverId(request),
+        requireRouteId(request.params.bookingId, 'bookingId'),
+        requireRouteId(request.params.waitingSessionId, 'waitingSessionId'),
+        action,
+      );
+      response.json({ success: true, data: { waitingSession } });
+    },
+  );
+
+  router.post(
+    '/rides/:bookingId/rental-fare',
+    validateBody(rentalFareSchema),
+    async (request, response) => {
+      const { actualDistanceMeters, tollsAmount, parkingAmount } =
+        request.body as z.infer<typeof rentalFareSchema>;
+      const ride = await driverService.finalizeRentalFare(
+        requireDriverId(request),
+        requireRouteId(request.params.bookingId, 'bookingId'),
+        actualDistanceMeters,
+        tollsAmount,
+        parkingAmount,
+      );
+      response.json({ success: true, data: { ride } });
+    },
+  );
 
   router.get('/rides', async (request, response) => {
     const rides = await driverService.listRides(requireDriverId(request));

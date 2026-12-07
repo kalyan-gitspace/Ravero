@@ -65,6 +65,28 @@ async function main() {
     },
   });
 
+  const cabCategoryByCode = new Map<string, string>();
+  for (const cab of [
+    { code: 'CAB_ECO_NON_AC', slug: 'cab-eco-non-ac', name: 'Rental Eco Non-AC' },
+    { code: 'CAB_ECO_AC', slug: 'cab-eco-ac', name: 'Rental Eco AC' },
+    { code: 'CAB_PREMIUM_NON_AC', slug: 'cab-premium-non-ac', name: 'Rental Premium Non-AC' },
+    { code: 'CAB_PREMIUM_AC', slug: 'cab-premium-ac', name: 'Rental Premium AC' },
+    { code: 'CAB_XL_NON_AC', slug: 'cab-xl-non-ac', name: 'Rental XL Non-AC' },
+    { code: 'CAB_XL_AC', slug: 'cab-xl-ac', name: 'Rental XL AC' },
+  ]) {
+    const category = await prisma.vehicleCategory.upsert({
+      where: { slug: cab.slug },
+      update: { name: cab.name, active: true },
+      create: {
+        name: cab.name,
+        slug: cab.slug,
+        description: `${cab.name} rental vehicle category`,
+        baseFare: 0,
+      },
+    });
+    cabCategoryByCode.set(cab.code, category.id);
+  }
+
   await prisma.vehicleCategory.upsert({
     where: { slug: 'mini' },
     update: {},
@@ -90,17 +112,21 @@ async function main() {
     { code: 'MACHINERY', name: 'Machinery', description: 'Machinery service request' },
     { code: 'OUTSTATION', name: 'Outstation', description: 'Outstation ride request' },
   ]) {
+    const vehicleCategoryId =
+      serviceType.code === 'AUTO'
+        ? autoCategory.id
+        : cabCategoryByCode.get(serviceType.code);
     await prisma.serviceType.upsert({
       where: { code: serviceType.code },
       update: {
         name: serviceType.name,
         description: serviceType.description,
         active: true,
-        ...(serviceType.code === 'AUTO' ? { vehicleCategoryId: autoCategory.id } : {}),
+        ...(vehicleCategoryId ? { vehicleCategoryId } : {}),
       },
       create: {
         ...serviceType,
-        ...(serviceType.code === 'AUTO' ? { vehicleCategoryId: autoCategory.id } : {}),
+        ...(vehicleCategoryId ? { vehicleCategoryId } : {}),
       },
     });
   }

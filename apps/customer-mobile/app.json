@@ -11,6 +11,12 @@
       "expo-router",
       "expo-secure-store",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow RAVERO to use your location to set pickup and drop-off points."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#000000"
@@ -18,6 +24,7 @@
       ]
     ],
     "ios": {
+      "bundleIdentifier": "com.ravero.customer",
       "supportsTablet": true
     },
     "android": {

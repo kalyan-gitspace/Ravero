@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { AppError as createAppError } from '../errors/AppError.js';
 import { calculateAutoFare, calculateCabFare, isCabTariffCode } from './fare.js';
+import { calculateRentalFare } from './rentalFare.js';
 import { verifyFareRouteToken } from './routeQuote.js';
 import type {
   BookingRecord,
@@ -38,6 +39,8 @@ export class CustomerBookingService {
       .update(
         JSON.stringify({
           serviceTypeCode: input.serviceTypeCode,
+          rental: input.rental ?? false,
+          rentalTripType: input.rentalTripType ?? 'ONE_WAY',
           pickup: input.pickup,
           dropoff: input.dropoff,
           stops: input.stops,
@@ -115,8 +118,11 @@ export class CustomerBookingService {
       throw new createAppError(400, 'SERVICE_TYPE_UNAVAILABLE', 'This ride category is not available.');
     }
     const requestHash = createHash('sha256')
-      .update(JSON.stringify({ ...input, scheduledAt: input.scheduledAt.toISOString() }))
+      .update(JSON.stringify({ ...input, rental: input.rental ?? false, scheduledAt: input.scheduledAt.toISOString() }))
       .digest('hex');
+    if (booking.rental !== (input.rental ?? false)) {
+      throw new createAppError(400, 'BOOKING_CATEGORY_MISMATCH', 'The rental booking type cannot be changed while rescheduling.');
+    }
     const fareEstimate = this.createEstimate(customerId, input);
     return this.repository.rescheduleBooking(customerId, bookingId, {
       customerId,
@@ -162,6 +168,42 @@ export class CustomerBookingService {
       this.options.routeQuoteSecret,
       now.getTime(),
     );
+    if (input.rental) {
+      if (!isCabTariffCode(input.serviceTypeCode)) {
+        throw new createAppError(400, 'RENTAL_CAB_REQUIRED', 'Rentals require one of the six Cab categories.');
+      }
+      const rentalTripType = input.rentalTripType ?? 'ONE_WAY';
+      const tripMultiplier = rentalTripType === 'ROUND_TRIP' ? 2 : 1;
+      const estimatedDistanceMeters = quote.distanceMeters * tripMultiplier;
+      const rentalFare = calculateRentalFare(estimatedDistanceMeters, input.serviceTypeCode);
+      return {
+        currency: 'INR',
+        distanceMeters: rentalFare.distanceMeters,
+        distanceKm: rentalFare.distanceKm,
+        estimatedDurationSeconds: quote.durationSeconds * tripMultiplier,
+        estimatedDurationMinutes: quote.durationSeconds * tripMultiplier / 60,
+        baseAmount: 0,
+        distanceAmount: rentalFare.distanceAmount,
+        timeAmount: 0,
+        platformFeeAmount: 0,
+        driverCommissionAmount: 0,
+        totalAmount: rentalFare.totalAmount,
+        roundingPolicy: 'NEAREST_PAISE_HALF_UP_FINAL_TOTAL',
+        distanceBreakdown: [{
+          label: `Rental distance · ₹${rentalFare.ratePerKm.toFixed(2)}/km`,
+          distanceKm: rentalFare.distanceKm,
+          ratePerKm: rentalFare.ratePerKm,
+          amount: rentalFare.distanceAmount,
+        }],
+        isDevelopmentEstimate: false,
+        expiresAt: new Date(quote.expiresAt).toISOString(),
+        rental: true,
+        rentalTripType,
+        rentalRatePerKm: rentalFare.ratePerKm,
+        waitingRatePerMinute: rentalFare.waitingRatePerMinute,
+      };
+    }
+
     const fare = input.serviceTypeCode === 'AUTO'
       ? calculateAutoFare(quote.distanceMeters)
       : calculateCabFare(quote.distanceMeters, input.serviceTypeCode);
@@ -190,12 +232,17 @@ export class CustomerBookingService {
     if (input.titaniumPoints > balance) {
       throw new createAppError(409, 'TITANIUM_POINTS_INSUFFICIENT', 'The Titanium Points balance is insufficient.');
     }
-    const discount = input.titaniumPoints * 0.5;
-    const totalAmount = Math.max(0, Number((estimate.totalAmount - discount).toFixed(2)));
+    const pointsRedeemed = Math.min(
+      input.titaniumPoints,
+      Math.floor(estimate.totalAmount * 2 + 0.000001),
+    );
+    if (pointsRedeemed === 0) return estimate;
+    const discount = pointsRedeemed * 0.5;
+    const totalAmount = Number((estimate.totalAmount - discount).toFixed(2));
     return {
       ...estimate,
       totalAmount,
-      titaniumPointsRedeemed: input.titaniumPoints,
+      titaniumPointsRedeemed: pointsRedeemed,
       titaniumDiscountAmount: Number(discount.toFixed(2)),
     };
   }

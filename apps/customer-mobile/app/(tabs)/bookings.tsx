@@ -129,7 +129,12 @@ export default function BookingsScreen() {
   const params = useLocalSearchParams<{ bookingNotice?: string }>();
   const insets = useSafeAreaInsets();
   const { selectLocation } = useLocationSelection();
-  const { selectServiceType, setScheduledAt } = useBookingSelection();
+  const {
+    selectServiceType,
+    selectRentalServiceType,
+    setScheduledAt,
+    setRentalTripType,
+  } = useBookingSelection();
   const { refreshBalance } = useTitaniumBalance();
 
   const [bookings, setBookings] = useState<CustomerBooking[]>([]);
@@ -149,6 +154,8 @@ export default function BookingsScreen() {
   // Current ride details modal
   const [detailsModalBooking, setDetailsModalBooking] = useState<CustomerBooking | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [waitingRequestId, setWaitingRequestId] = useState<string | null>(null);
+  const [waitingRequestError, setWaitingRequestError] = useState<string | null>(null);
   const [cancelNotice, setCancelNotice] = useState<string | null>(null);
   const [bookingNotice, setBookingNotice] = useState<string | null>(null);
   const [bookingNoticeOpacity] = useState(() => new Animated.Value(0));
@@ -163,6 +170,11 @@ export default function BookingsScreen() {
         getSavedRatings(),
       ]);
       setBookings(fetchedBookings);
+      setDetailsModalBooking((current) =>
+        current
+          ? fetchedBookings.find((booking) => booking.id === current.id) ?? current
+          : null,
+      );
       setSavedRatings(ratings);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Could not load bookings.');
@@ -170,6 +182,25 @@ export default function BookingsScreen() {
       if (!silent) setLoading(false);
     }
   }, []);
+
+  const requestRentalWaiting = async (booking: CustomerBooking) => {
+    setWaitingRequestError(null);
+    setWaitingRequestId(booking.id);
+    try {
+      await customerApi.requestRentalWaiting(booking.id);
+      const updatedBooking = await customerApi.getBooking(booking.id);
+      setBookings((current) =>
+        current.map((item) => item.id === updatedBooking.id ? updatedBooking : item),
+      );
+      setDetailsModalBooking(updatedBooking);
+    } catch (requestError) {
+      setWaitingRequestError(
+        requestError instanceof Error ? requestError.message : 'Could not request driver waiting.',
+      );
+    } finally {
+      setWaitingRequestId(null);
+    }
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -360,13 +391,17 @@ export default function BookingsScreen() {
     };
     selectLocation('pickup', pickupLocation);
     selectLocation('drop', dropLocation);
-    selectServiceType(booking.serviceType.code);
+    if (booking.rental) selectRentalServiceType(booking.serviceType.code);
+    else selectServiceType(booking.serviceType.code);
+    setRentalTripType(booking.rentalTripType);
     setScheduledAt(booking.scheduledAt);
     setDetailsModalBooking(null);
     router.push({
       pathname: '/route-preview',
       params: {
-        category: getRideCategoryForServiceType(booking.serviceType.code),
+        category: booking.rental
+          ? 'Rentals'
+          : getRideCategoryForServiceType(booking.serviceType.code),
         serviceTypeCode: booking.serviceType.code,
         rescheduleBookingId: booking.id,
         ...(booking.scheduledAt ? { scheduledAt: booking.scheduledAt } : {}),
@@ -717,6 +752,14 @@ export default function BookingsScreen() {
                       {getBookingServiceName(detailsModalBooking)}
                     </Text>
                   </View>
+                  {detailsModalBooking.rental ? (
+                    <View style={styles.fareBreakdownRow}>
+                      <Text style={styles.fareBreakdownLabel}>Rental journey</Text>
+                      <Text style={styles.fareBreakdownValue}>
+                        {detailsModalBooking.rentalTripType === 'ROUND_TRIP' ? 'Round trip' : 'One way'}
+                      </Text>
+                    </View>
+                  ) : null}
                   {detailsModalBooking.scheduledAt ? (
                     <View style={styles.fareBreakdownRow}>
                       <Text style={styles.fareBreakdownLabel}>Scheduled time</Text>
@@ -789,6 +832,49 @@ export default function BookingsScreen() {
                     </Text>
                   </View>
                 </View>
+
+                {detailsModalBooking.rental &&
+                detailsModalBooking.status === 'TRIP_STARTED' ? (
+                  <View style={styles.detailCard}>
+                    <Text style={styles.detailSectionTitle}>Need the driver to wait?</Text>
+                    <Text style={styles.detailDistanceLabel}>
+                      ₹{detailsModalBooking.fareEstimate.waitingRatePerMinute?.toFixed(2) ?? '—'} per minute.
+                      Charges apply only after the driver accepts.
+                    </Text>
+                    {detailsModalBooking.waitingSessions.map((session) => (
+                      <Text key={session.id} style={styles.fareBreakdownLabel}>
+                        {session.status === 'ENDED'
+                          ? `Ended · ${Math.ceil(session.durationSeconds / 60)} min · ₹${session.chargeAmount.toFixed(2)}`
+                          : session.status === 'ACCEPTED'
+                            ? 'Driver accepted · waiting timer is running'
+                            : session.status === 'DECLINED'
+                              ? 'Driver declined the waiting request'
+                              : 'Waiting request sent to the driver'}
+                      </Text>
+                    ))}
+                    {!detailsModalBooking.waitingSessions.some(
+                      (session) => ['REQUESTED', 'ACCEPTED'].includes(session.status),
+                    ) ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={waitingRequestId === detailsModalBooking.id}
+                        onPress={() => void requestRentalWaiting(detailsModalBooking)}
+                        style={styles.rescheduleButton}
+                      >
+                        <Text style={styles.rescheduleButtonText}>
+                          {waitingRequestId === detailsModalBooking.id
+                            ? 'Sending request…'
+                            : 'Request Waiting'}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    {waitingRequestError ? (
+                      <Text accessibilityRole="alert" style={styles.errorStateText}>
+                        {waitingRequestError}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
 
                 {detailsModalBooking.status === 'REQUESTED' ? (
                   <View style={styles.detailActions}>

@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  BackHandler,
   Image,
   Modal,
   Platform,
@@ -36,6 +37,7 @@ import { RouteMap } from '../components/maps/RouteMap';
 import { useLocationSelection } from '../components/location/LocationSelectionContext';
 import { useTitaniumBalance } from '../components/titanium/TitaniumBalanceContext';
 import { TitaniumRedemptionControls } from '../components/titanium/TitaniumRedemptionControls';
+import { TitaniumRedemptionToast } from '../components/titanium/TitaniumRedemptionToast';
 import { customerApi } from '../src/api/client';
 import type {
   BookingEstimate,
@@ -48,6 +50,7 @@ import {
   areSameRideCoordinates,
   createRideBookingRequest,
   isSupportedRideCategory,
+  shouldUseRentalTariff,
   SAME_LOCATION_ERROR,
   selectShortestValidRoute,
 } from '../src/booking/ridePreview';
@@ -200,14 +203,14 @@ const rideProducts: RideProduct[] = [
     code: 'RENTALS',
     category: 'Rentals',
     name: 'Rentals',
-    detail: 'Tariff setup pending',
+    detail: 'Choose from six rental Cab types',
     image: require('../assets/category-rentals.jpeg'),
   },
   {
     code: 'SCHEDULE',
     category: 'Schedule',
     name: 'Schedule',
-    detail: 'Tariff setup pending',
+    detail: 'Choose a future date and time',
     image: require('../assets/category-schedule.jpeg'),
   },
   {
@@ -238,6 +241,11 @@ type FareSnapshot = {
   key: string;
   estimates: Partial<Record<RideServiceTypeCode, BookingEstimate>>;
   errors: Partial<Record<RideServiceTypeCode, string>>;
+};
+type RentalStartingFareSnapshot = {
+  key: string;
+  estimate: BookingEstimate | null;
+  error: string | null;
 };
 
 function isRideCategory(value: string | string[] | undefined): value is RideCategory {
@@ -316,7 +324,7 @@ function NativeGlassDepthOverlay({ borderRadius }: { borderRadius: number }) {
   );
 }
 
-export default function RoutePreviewScreen() {
+export function RoutePreviewScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -348,6 +356,8 @@ export default function RoutePreviewScreen() {
   const { pickup, drop, clearLocation, swapLocations } = useLocationSelection();
   const { customer } = useCustomerAuth();
   const {
+    rentalMode,
+    rentalTripType,
     selectedCategory,
     selectedServiceTypeCode,
     titaniumPointsByServiceType,
@@ -357,6 +367,9 @@ export default function RoutePreviewScreen() {
     setFareRouteQuote,
     selectCategory,
     selectServiceType,
+    selectRentalServiceType,
+    exitRentalMode,
+    setRentalTripType,
     setScheduledAt,
   } = useBookingSelection();
   const stopResult = useMemo(() => readStops(params.stops), [params.stops]);
@@ -367,16 +380,25 @@ export default function RoutePreviewScreen() {
   const isFareSupported = isSupportedRideCategory(selectedServiceTypeCode);
   const [routeSnapshot, setRouteSnapshot] = useState<RouteSnapshot | null>(null);
   const [fareSnapshot, setFareSnapshot] = useState<FareSnapshot | null>(null);
+  const [rentalStartingFareSnapshot, setRentalStartingFareSnapshot] =
+    useState<RentalStartingFareSnapshot | null>(null);
   const [fareRefreshCount, setFareRefreshCount] = useState(0);
   const [bookingLoading, setBookingLoading] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [rescheduleReady, setRescheduleReady] = useState(false);
   const [breakdownProductCode, setBreakdownProductCode] = useState<RideServiceTypeCode | null>(null);
   const [pointsModalOpen, setPointsModalOpen] = useState(false);
+  const [pointsModalServiceType, setPointsModalServiceType] = useState<RideServiceTypeCode | null>(null);
+  const [rentalSelectionOnly, setRentalSelectionOnly] = useState(
+    params.category === 'Rentals',
+  );
   const [availablePoints, setAvailablePoints] = useState<number | null>(null);
   const [pointsBalanceError, setPointsBalanceError] = useState<string | null>(null);
+  const [redemptionToast, setRedemptionToast] = useState<{ id: number; points: number } | null>(null);
   const { balance: titaniumBalance, refreshBalance } = useTitaniumBalance();
   const appliedPoints = titaniumPointsByServiceType[selectedServiceTypeCode] ?? 0;
+  const pointsModalCode = pointsModalServiceType ?? selectedServiceTypeCode;
+  const pointsModalApplied = titaniumPointsByServiceType[pointsModalCode] ?? 0;
   const rescheduleBookingId = typeof params.rescheduleBookingId === 'string'
     ? params.rescheduleBookingId
     : undefined;
@@ -417,6 +439,7 @@ export default function RoutePreviewScreen() {
   const scrollOffset = useRef(0);
   const breakdownScrollOffset = useRef(0);
   const [breakdownAnimation] = useState(() => new Animated.Value(0));
+  const toastSequence = useRef(0);
   useEffect(() => {
     if (!rescheduleBookingId) return;
     let active = true;
@@ -447,23 +470,6 @@ export default function RoutePreviewScreen() {
     };
   }, [rescheduleBookingId, selectedServiceTypeCode, setTitaniumPointsForServiceType]);
 
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
-    document
-      .querySelectorAll('[id^="ride-use-ti-points-"]')
-      .forEach((button) => button.classList.add('metallicss'));
-    const scriptId = 'ravero-metallicss-v4';
-    if (document.getElementById(scriptId)) return;
-    const script = document.createElement('script');
-    script.id = scriptId;
-    script.src = 'https://unpkg.com/metallicss@4.0.3/dist/metallicss.min.js';
-    script.async = true;
-    script.onerror = () => {
-      console.warn('MetalliCSS did not load; using the local metallic button style.');
-      script.remove();
-    };
-    document.head.appendChild(script);
-  }, []);
   const pickupLatitude = pickup?.latitude;
   const pickupLongitude = pickup?.longitude;
   const dropLatitude = drop?.latitude;
@@ -477,6 +483,17 @@ export default function RoutePreviewScreen() {
   const routeRequestKey = `${routeKey}:${fareRefreshCount}`;
   const selectedRoute =
     hasBothLocations && routeSnapshot?.key === routeRequestKey ? routeSnapshot.route : null;
+  const rentalStartingFareKey = selectedRoute
+    ? `${routeRequestKey}:${selectedRoute.fareRouteToken}:${rentalTripType}`
+    : null;
+  const rentalStartingEstimate =
+    rentalStartingFareKey && rentalStartingFareSnapshot?.key === rentalStartingFareKey
+      ? rentalStartingFareSnapshot.estimate
+      : null;
+  const rentalStartingFareError =
+    rentalStartingFareKey && rentalStartingFareSnapshot?.key === rentalStartingFareKey
+      ? rentalStartingFareSnapshot.error
+      : null;
   const routeLoading = hasBothLocations && routeSnapshot?.key !== routeRequestKey;
   const routeError = sameLocation
     ? SAME_LOCATION_ERROR
@@ -495,14 +512,20 @@ export default function RoutePreviewScreen() {
             drop,
             stopResult.stops,
             scheduledAt,
+            rentalMode,
+            rentalTripType,
             ),
             ...(appliedPoints > 0 ? { titaniumPoints: appliedPoints, paymentMode: 'CASH' as const } : {}),
           } as ReturnType<typeof createRideBookingRequest>)
         : null,
-    [appliedPoints, drop, pickup, scheduledAt, selectedServiceTypeCode, stopResult.stops],
+    [appliedPoints, drop, pickup, rentalMode, rentalTripType, scheduledAt, selectedServiceTypeCode, stopResult.stops],
   );
+  const redemptionKey = Object.entries(titaniumPointsByServiceType)
+    .sort(([first], [second]) => first.localeCompare(second))
+    .map(([code, points]) => `${code}:${points}`)
+    .join(',');
   const fareKey = selectedRoute
-    ? `${routeRequestKey}:${selectedRoute.fareRouteToken}`
+    ? `${routeRequestKey}:${selectedRoute.fareRouteToken}:${rentalMode ? `rental-${rentalTripType}` : 'standard'}:${redemptionKey}`
     : null;
   const fareSnapshotIsCurrent = Boolean(fareKey && fareSnapshot?.key === fareKey);
   const estimates = fareSnapshotIsCurrent ? fareSnapshot?.estimates ?? {} : {};
@@ -542,7 +565,11 @@ export default function RoutePreviewScreen() {
   const breakdownDistanceItems = breakdownEstimate?.distanceBreakdown?.filter(
     (item) => !item.label.toLowerCase().includes('fixed fare'),
   ) ?? [];
-  const openPointsModal = () => {
+  const displayedProducts = rentalSelectionOnly
+    ? rideProducts.filter((product) => product.code.startsWith('CAB_'))
+    : rideProducts;
+  const openPointsModal = (serviceTypeCode: RideServiceTypeCode) => {
+    setPointsModalServiceType(serviceTypeCode);
     setPointsBalanceError(null);
     setPointsModalOpen(true);
     void refreshBalance()
@@ -551,6 +578,41 @@ export default function RoutePreviewScreen() {
         setAvailablePoints(null);
         setPointsBalanceError(error instanceof Error ? error.message : 'Could not load Titanium Points balance.');
       });
+  };
+  const selectRideProduct = (serviceTypeCode: RideServiceTypeCode) => {
+    if (rentalSelectionOnly) {
+      selectRentalServiceType(serviceTypeCode);
+      return;
+    }
+    selectServiceType(serviceTypeCode);
+  };
+
+  const confirmTitaniumRedemption = async (points: number) => {
+    if (!pickup || !drop || !selectedRoute) {
+      throw new Error('Wait for a valid route before applying Titanium Points.');
+    }
+    const request = createRideBookingRequest(
+      pointsModalCode,
+      pickup,
+      drop,
+      stopResult.stops,
+      scheduledAt,
+      rentalMode,
+      rentalTripType,
+    );
+    if (!request) throw new Error('This ride category cannot use Titanium Points.');
+    const estimate = await customerApi.estimateBooking({
+      ...request,
+      titaniumPoints: points,
+      paymentMode: 'CASH',
+    }, selectedRoute.fareRouteToken);
+    const applied = estimate.titaniumPointsRedeemed;
+    if (!Number.isSafeInteger(applied) || !applied || applied < 1) {
+      throw new Error('The fare service did not apply Titanium Points to this estimate.');
+    }
+    setTitaniumPointsForServiceType(pointsModalCode, applied);
+    setRedemptionToast({ id: ++toastSequence.current, points: applied });
+    return applied;
   };
 
   const startSheetDrag = (pageY: number) => {
@@ -724,13 +786,32 @@ export default function RoutePreviewScreen() {
   ]);
 
   useEffect(() => {
-    if (isRideCategory(params.category)) selectCategory(params.category);
+    if (isRideCategory(params.category)) {
+      selectCategory(params.category);
+    }
   }, [params.category, selectCategory]);
 
   useEffect(() => {
+    if (Platform.OS !== 'android' || !rentalSelectionOnly) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      setBreakdownProductCode(null);
+      breakdownAnimation.setValue(0);
+      setRentalSelectionOnly(false);
+      exitRentalMode();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [breakdownAnimation, exitRentalMode, rentalSelectionOnly]);
+
+  useEffect(() => {
     const product = rideProducts.find((item) => item.code === params.serviceTypeCode);
-    if (product) selectServiceType(product.code);
-  }, [params.serviceTypeCode, selectServiceType]);
+    if (!product) return;
+    if (params.category === 'Rentals' && product.code.startsWith('CAB_')) {
+      selectRentalServiceType(product.code);
+    } else {
+      selectServiceType(product.code);
+    }
+  }, [params.category, params.serviceTypeCode, selectRentalServiceType, selectServiceType]);
 
   useEffect(() => {
     const requestId = ++routeRequestId.current;
@@ -794,12 +875,17 @@ export default function RoutePreviewScreen() {
     ) return;
 
     let active = true;
-    const supportedProducts = rideProducts.filter((product) => isSupportedRideCategory(product.code));
+    const supportedProducts = rideProducts.filter((product) =>
+      isSupportedRideCategory(product.code),
+    );
     const getEstimate = async (
       product: RideProduct,
       request: BookingRequest,
     ): Promise<BookingEstimate> => {
-      const cacheKey = `${selectedRoute.fareRouteToken}:${product.code}`;
+      const requestFareType = request.rental
+        ? `rental-${request.rentalTripType ?? 'ONE_WAY'}`
+        : 'standard';
+      const cacheKey = `${requestFareType}:${selectedRoute.fareRouteToken}:${product.code}:${request.titaniumPoints ?? 0}`;
       const existing = fareEstimateCache.current.get(cacheKey);
       if (existing) {
         try {
@@ -825,19 +911,28 @@ export default function RoutePreviewScreen() {
       }
     };
     const requests = supportedProducts.map(async (product) => {
-      const request = createRideBookingRequest(
-        product.code,
-        pickup,
-        drop,
-        stopResult.stops,
-      );
-      if (!request) {
-        return {
-          code: product.code,
-          error: 'Tariff setup pending for this ride category.',
-        };
-      }
       try {
+        const estimateAsRental = shouldUseRentalTariff(product.code, rentalMode);
+        const baseRequest = createRideBookingRequest(
+          product.code,
+          pickup,
+          drop,
+          stopResult.stops,
+          undefined,
+          estimateAsRental,
+          estimateAsRental ? rentalTripType : 'ONE_WAY',
+        );
+        if (!baseRequest) {
+          return {
+            code: product.code,
+            error: 'Tariff setup pending for this ride category.',
+          };
+        }
+        const points = titaniumPointsByServiceType[product.code] ?? 0;
+        const request = {
+          ...baseRequest,
+          ...(points > 0 ? { titaniumPoints: points, paymentMode: 'CASH' as const } : {}),
+        };
         return {
           code: product.code,
           estimate: await getEstimate(product, request),
@@ -864,7 +959,65 @@ export default function RoutePreviewScreen() {
     return () => {
       active = false;
     };
-  }, [drop, fareKey, hasBothLocations, pickup, selectedRoute, stopResult.stops]);
+  }, [
+    drop,
+    fareKey,
+    hasBothLocations,
+    pickup,
+    rentalMode,
+    rentalTripType,
+    selectedRoute,
+    stopResult.stops,
+    titaniumPointsByServiceType,
+  ]);
+
+  useEffect(() => {
+    if (rentalSelectionOnly) return;
+    if (!selectedRoute || !rentalStartingFareKey || !pickup || !drop) return;
+    const request = createRideBookingRequest(
+      'CAB_ECO_NON_AC',
+      pickup,
+      drop,
+      [],
+      undefined,
+      true,
+      rentalTripType,
+    );
+    if (!request) return;
+
+    let active = true;
+    void customerApi
+      .estimateBooking(request, selectedRoute.fareRouteToken)
+      .then((estimate) => {
+        if (active) {
+          setRentalStartingFareSnapshot({
+            key: rentalStartingFareKey,
+            estimate,
+            error: null,
+          });
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setRentalStartingFareSnapshot({
+            key: rentalStartingFareKey,
+            estimate: null,
+            error: error instanceof Error ? error.message : 'Could not load the rental starting fare.',
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    drop,
+    pickup,
+    rentalStartingFareKey,
+    rentalSelectionOnly,
+    rentalTripType,
+    selectedRoute,
+  ]);
 
   useEffect(() => {
     if (!selectedRoute || !estimate || !fareKey) return;
@@ -878,6 +1031,13 @@ export default function RoutePreviewScreen() {
   }, [estimate, fareKey, selectedRoute]);
 
   const handleBackToHome = () => {
+    if (rentalSelectionOnly) {
+      setBreakdownProductCode(null);
+      breakdownAnimation.setValue(0);
+      setRentalSelectionOnly(false);
+      exitRentalMode();
+      return;
+    }
     bookingInFlight.current = false;
     idempotencyKey.current = null;
     setBookingError(null);
@@ -939,6 +1099,7 @@ export default function RoutePreviewScreen() {
     if (pickup && drop && areSameRideCoordinates(pickup, drop)) return;
     if (
       !hasBothLocations ||
+      (rentalSelectionOnly && (!rentalMode || !selectedServiceTypeCode.startsWith('CAB_'))) ||
       !pickup ||
       !drop ||
       !bookingRequest ||
@@ -1033,6 +1194,7 @@ export default function RoutePreviewScreen() {
 
   const bookingDisabled = Boolean(
     !hasBothLocations ||
+      (rentalSelectionOnly && (!rentalMode || !selectedServiceTypeCode.startsWith('CAB_'))) ||
       !bookingRequest ||
       !selectedProduct ||
       !isFareSupported ||
@@ -1050,6 +1212,8 @@ export default function RoutePreviewScreen() {
     ? 'Confirm reschedule'
     : selectedProduct?.code === 'AUTO'
     ? 'Book Auto'
+    : rentalMode
+      ? `Book ${selectedProduct?.name ?? 'rental cab'}`
     : selectedProduct?.category === 'Cab'
       ? ({
           CAB_ECO_NON_AC: 'Book Eco Non AC cab',
@@ -1079,22 +1243,30 @@ export default function RoutePreviewScreen() {
         <View style={styles.pointsModalBackdrop}>
           <View style={styles.pointsModalCard}>
             <TitaniumRedemptionControls
-              key={`${selectedServiceTypeCode}-${appliedPoints}`}
               availablePoints={availablePoints}
               balanceError={pointsBalanceError}
-              appliedPoints={appliedPoints}
+              appliedPoints={pointsModalApplied}
               variant="dialog"
               onCancel={() => setPointsModalOpen(false)}
-              onConfirm={(points) => {
-                setTitaniumPointsForServiceType(selectedServiceTypeCode, points);
-                setPointsModalOpen(false);
-              }}
+              onConfirm={confirmTitaniumRedemption}
               onRemove={() => {
-                setTitaniumPointsForServiceType(selectedServiceTypeCode, 0);
-                setPointsModalOpen(false);
+                setTitaniumPointsForServiceType(pointsModalCode, 0);
+                setRedemptionToast(null);
               }}
             />
           </View>
+          {redemptionToast ? (
+            <TitaniumRedemptionToast
+              key={redemptionToast.id}
+              points={redemptionToast.points}
+              top={insets.top + spacing.sm}
+              onDismiss={() =>
+                setRedemptionToast((current) =>
+                  current?.id === redemptionToast.id ? null : current,
+                )
+              }
+            />
+          ) : null}
         </View>
       </Modal>
       <View
@@ -1115,7 +1287,7 @@ export default function RoutePreviewScreen() {
         >
           <View style={styles.locationHeader}>
             <Pressable
-              accessibilityLabel="Back to Home and clear locations"
+              accessibilityLabel={rentalSelectionOnly ? 'Back to ride choices' : 'Back to Home and clear locations'}
               accessibilityRole="button"
               nativeID="ride-back-control"
               onPress={handleBackToHome}
@@ -1226,15 +1398,6 @@ export default function RoutePreviewScreen() {
         <Animated.View style={[styles.sheet, { top: sheetTop }]}>
           <BlurTargetView ref={footerBlurTarget} style={styles.sheetBackground}>
             <View
-              onPointerCancel={handleSheetPointerEnd}
-              onPointerDown={handleSheetPointerDown}
-              onLostPointerCapture={handleSheetPointerEnd}
-              onPointerMove={handleSheetPointerMove}
-              onPointerUp={handleSheetPointerEnd}
-              onTouchCancel={handleSheetTouchEnd}
-              onTouchEnd={handleSheetTouchEnd}
-              onTouchMove={handleSheetTouchMove}
-              onTouchStart={handleSheetTouchStart}
               onLayout={(event) => {
                 const nextHeight = event.nativeEvent.layout.height;
                 setSheetHeaderHeight((current) =>
@@ -1243,27 +1406,52 @@ export default function RoutePreviewScreen() {
               }}
               style={styles.sheetHeader}
             >
-              <View style={styles.dragHandleArea}>
+              <View
+                onPointerCancel={handleSheetPointerEnd}
+                onPointerDown={handleSheetPointerDown}
+                onLostPointerCapture={handleSheetPointerEnd}
+                onPointerMove={handleSheetPointerMove}
+                onPointerUp={handleSheetPointerEnd}
+                onTouchCancel={handleSheetTouchEnd}
+                onTouchEnd={handleSheetTouchEnd}
+                onTouchMove={handleSheetTouchMove}
+                onTouchStart={handleSheetTouchStart}
+                style={styles.dragHandleArea}
+              >
                 <View style={styles.dragHandle} />
               </View>
-              <View style={styles.headingRow}>
-                <View style={styles.headingCopy}>
-                  <Text style={styles.title}>Choose your ride</Text>
-                  <Text style={styles.routeSummary}>
-                    {selectedRoute
-                      ? `Shortest route · ${selectedRoute.distanceKm.toFixed(1)} km · ${Math.ceil(selectedRoute.durationMinutes)} min`
-                      : routeLoading
-                        ? 'Finding the shortest road route…'
-                        : 'Road route unavailable'}
-                  </Text>
-                </View>
-                {scheduledAt ? (
-                  <View style={styles.scheduledTag}>
-                    <Icon color={colors.black} icon={Clock3} size={13} />
-                    <Text style={styles.scheduledTagText}>Scheduled</Text>
+              {breakdownProductCode ? null : (
+                <View style={styles.headingRow}>
+                  {rentalSelectionOnly ? (
+                    <Pressable
+                      accessibilityLabel="Back to ride choices"
+                      accessibilityRole="button"
+                      onPress={handleBackToHome}
+                      style={styles.rentalHeadingBackButton}
+                    >
+                      <Icon color={colors.black} icon={ArrowLeft} size={19} />
+                    </Pressable>
+                  ) : null}
+                  <View style={styles.headingCopy}>
+                    <Text style={styles.title}>
+                      {rentalSelectionOnly ? 'Select a rental cab' : 'Choose your ride'}
+                    </Text>
+                    <Text style={styles.routeSummary}>
+                      {selectedRoute
+                        ? `Shortest route · ${selectedRoute.distanceKm.toFixed(1)} km · ${Math.ceil(selectedRoute.durationMinutes)} min`
+                        : routeLoading
+                          ? 'Finding the shortest road route…'
+                          : 'Road route unavailable'}
+                    </Text>
                   </View>
-                ) : null}
-              </View>
+                  {scheduledAt ? (
+                    <View style={styles.scheduledTag}>
+                      <Icon color={colors.black} icon={Clock3} size={13} />
+                      <Text style={styles.scheduledTagText}>Scheduled</Text>
+                    </View>
+                  ) : null}
+                </View>
+              )}
             </View>
           <ScrollView
             ref={scrollRef}
@@ -1321,15 +1509,63 @@ export default function RoutePreviewScreen() {
               >
                 <View style={[styles.pageColumn, { width: pageViewportWidth }]}>
                 <View accessibilityRole="radiogroup" style={styles.productList}>
-                  {rideProducts.map((product, index) => {
+                  {rentalSelectionOnly && rentalMode ? (
+                    <View style={styles.rentalTripTypeCard}>
+                      <Text style={styles.rentalTripTypeTitle}>Rental journey</Text>
+                      <View style={styles.rentalTripTypeOptions}>
+                        {([
+                          ['ONE_WAY', 'One way'],
+                          ['ROUND_TRIP', 'Round trip'],
+                        ] as const).map(([tripType, label]) => (
+                          <Pressable
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected: rentalTripType === tripType }}
+                            key={tripType}
+                            onPress={() => setRentalTripType(tripType)}
+                            style={[
+                              styles.rentalTripTypeOption,
+                              rentalTripType === tripType && styles.rentalTripTypeOptionSelected,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.rentalTripTypeOptionText,
+                                rentalTripType === tripType && styles.rentalTripTypeOptionTextSelected,
+                              ]}
+                            >
+                              {label}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </View>
+                  ) : null}
+                  {displayedProducts.map((product, index) => {
                     const isSelected = selectedServiceTypeCode === product.code;
-                    const supported = isSupportedRideCategory(product.code);
+                    const isScheduleAction = product.code === 'SCHEDULE';
+                    const isRentalAction = product.code === 'RENTALS';
+                    const supported =
+                      isSupportedRideCategory(product.code) ||
+                      isScheduleAction ||
+                      isRentalAction;
                     const productEstimate = estimates[product.code];
-                    const productError = estimateErrors[product.code];
-                    const productFare = !hasBothLocations
+                    const productError = isRentalAction
+                      ? rentalStartingFareError
+                      : estimateErrors[product.code];
+                    const productFare = isRentalAction
+                      ? !hasBothLocations
+                        ? 'Select pickup and drop-off'
+                        : rentalStartingEstimate
+                          ? `Starts from ${money(rentalStartingEstimate.totalAmount)}`
+                          : productError
+                            ? 'Estimate unavailable'
+                            : 'Calculating…'
+                      : isScheduleAction
+                      ? 'Choose date & time'
+                      : !hasBothLocations
                       ? 'Please select pickup/drop location'
                       : productEstimate
-                        ? money(Math.max(0, productEstimate.totalAmount - (titaniumPointsByServiceType[product.code] ?? 0) * 0.5))
+                        ? money(productEstimate.totalAmount)
                         : supported
                         ? productError
                           ? 'Estimate unavailable'
@@ -1360,7 +1596,16 @@ export default function RoutePreviewScreen() {
                           accessibilityState={{ disabled: !supported, selected: isSelected }}
                           disabled={!supported}
                           onPress={() => {
-                            selectServiceType(product.code);
+                            if (isRentalAction) {
+                              selectCategory('Rentals');
+                              setRentalSelectionOnly(true);
+                              return;
+                            }
+                            if (isScheduleAction) {
+                              openSchedule();
+                              return;
+                            }
+                            selectRideProduct(product.code);
                             idempotencyKey.current = null;
                             setBookingError(null);
                           }}
@@ -1398,7 +1643,9 @@ export default function RoutePreviewScreen() {
                           <View style={styles.productCopy}>
                             <Text style={styles.productName}>{product.name}</Text>
                             <Text style={styles.productDetail}>
-                              {supported ? product.detail : 'Tariff setup pending'}
+                              {rentalSelectionOnly && productEstimate?.rental
+                                ? `₹${productEstimate.rentalRatePerKm?.toFixed(2)}/km · ₹${productEstimate.waitingRatePerMinute?.toFixed(2)}/min waiting${(productEstimate.titaniumDiscountAmount ?? 0) > 0 ? ` · Ti Points −${money(productEstimate.titaniumDiscountAmount ?? 0)}` : ''}`
+                                : supported ? product.detail : 'Tariff setup pending'}
                             </Text>
                           </View>
                           <View style={styles.productPrice}>
@@ -1417,26 +1664,28 @@ export default function RoutePreviewScreen() {
                                 {isSelected ? <Icon color={colors.white} icon={Check} size={12} /> : null}
                               </View>
                             </View>
-                            {productEstimate ? (
+                            {productEstimate || (rentalSelectionOnly && supported) ? (
                               <View style={styles.productActionRow}>
-                                <Pressable
-                                  accessibilityRole="button"
-                                  nativeID="ride-breakdown-button"
-                                  onPress={() => openBreakdown(product.code)}
-                                  style={({ pressed }) => [
-                                    styles.breakdownButton,
-                                    pressed && styles.breakdownPressed,
-                                  ]}
-                                >
-                                  <Text style={styles.breakdownButtonText}>View price breakup</Text>
-                                </Pressable>
+                                {productEstimate ? (
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    nativeID="ride-breakdown-button"
+                                    onPress={() => openBreakdown(product.code)}
+                                    style={({ pressed }) => [
+                                      styles.breakdownButton,
+                                      pressed && styles.breakdownPressed,
+                                    ]}
+                                  >
+                                    <Text style={styles.breakdownButtonText}>View price breakup</Text>
+                                  </Pressable>
+                                ) : null}
                                 {isSupportedRideCategory(product.code) && !rescheduleBookingId ? (
                                   <Pressable
                                     accessibilityRole="button"
                                     nativeID={`ride-use-ti-points-${product.code.toLowerCase()}`}
                                     onPress={() => {
-                                      selectServiceType(product.code);
-                                      openPointsModal();
+                                      selectRideProduct(product.code);
+                                      openPointsModal(product.code);
                                     }}
                                     style={styles.pointsButton}
                                   >
@@ -1487,51 +1736,99 @@ export default function RoutePreviewScreen() {
                       <Text style={styles.breakdownTitle}>Price breakup</Text>
                       <Text style={styles.breakdownSubtitle}>{breakdownProduct.name}</Text>
                       {breakdownEstimate ? (
-                        <>
-                          <Text style={styles.breakdownDistance}>
-                            Fare for {breakdownEstimate.distanceKm.toFixed(2)} km ride
-                          </Text>
-                          <View style={styles.breakdownCard}>
-                            <FareRow
-                              label={breakdownProduct.code === 'AUTO'
-                                ? 'Fixed base fare for 1.6km'
-                                : 'Fixed base fare for 3km'}
-                              amount={breakdownEstimate.baseAmount}
-                            />
-                            {breakdownDistanceItems.length > 0
-                              ? breakdownDistanceItems.map((item, index) => (
-                                  <FareRow
-                                    key={`${item.label}-${index}`}
-                                    label={`${item.label}${item.distanceKm === undefined ? '' : ` · ${item.distanceKm.toFixed(2)} km`}`}
-                                    amount={item.amount}
-                                  />
-                                ))
-                              : <FareRow label="Distance fare" amount={breakdownEstimate.distanceAmount} />}
-                            {breakdownEstimate.timeAmount > 0 ? (
-                              <FareRow label="Journey time" amount={breakdownEstimate.timeAmount} />
-                            ) : null}
-                            <FareRow
-                              label="Platform fee"
-                              amount={breakdownEstimate.platformFeeAmount}
-                            />
-                            {titaniumPointsByServiceType[breakdownProduct.code] ? (
+                        breakdownEstimate.rental ? (
+                          <>
+                            <Text style={styles.breakdownDistance}>
+                              {breakdownEstimate.rentalTripType === 'ROUND_TRIP' ? 'Round trip' : 'One way'} · {breakdownEstimate.distanceKm.toFixed(2)} km estimated rental distance
+                            </Text>
+                            <View style={styles.breakdownCard}>
                               <FareRow
-                                label={`${titaniumPointsByServiceType[breakdownProduct.code]} - Titanium points discount`}
-                                amount={-(titaniumPointsByServiceType[breakdownProduct.code] ?? 0) * 0.5}
+                                label={`Rental distance at ₹${breakdownEstimate.rentalRatePerKm?.toFixed(2) ?? '—'}/km`}
+                                amount={breakdownEstimate.distanceAmount}
                               />
-                            ) : null}
-                            <View style={styles.breakdownDivider} />
-                            <FareRow
-                              emphasized
-                              label="Estimated total"
-                              amount={Math.max(
-                                0,
-                                breakdownEstimate.totalAmount -
-                                  (titaniumPointsByServiceType[breakdownProduct.code] ?? 0) * 0.5,
-                              )}
-                            />
-                          </View>
-                        </>
+                              <FareRow
+                                label="Platform fee"
+                                amount={breakdownEstimate.platformFeeAmount}
+                              />
+                              <View style={styles.fareRow}>
+                                <Text style={styles.fareRowLabel}>Waiting charge rate</Text>
+                                <Text style={styles.fareRowAmount}>
+                                  ₹{breakdownEstimate.waitingRatePerMinute?.toFixed(2) ?? '—'}/min
+                                </Text>
+                              </View>
+                              <FareRow
+                                label="Waiting charges recorded so far"
+                                amount={breakdownEstimate.timeAmount}
+                              />
+                              {(breakdownEstimate.titaniumDiscountAmount ?? 0) > 0 ? (
+                                <FareRow
+                                  label={`${breakdownEstimate.titaniumPointsRedeemed ?? 0} Titanium Points discount`}
+                                  amount={-(breakdownEstimate.titaniumDiscountAmount ?? 0)}
+                                />
+                              ) : null}
+                              <View style={styles.breakdownDivider} />
+                              <FareRow
+                                emphasized
+                                label="Final estimated payable amount"
+                                amount={breakdownEstimate.totalAmount}
+                              />
+                            </View>
+                            <Text style={styles.breakdownDisclosure}>
+                              <Text style={styles.breakdownDisclosureStrong}>Waiting Charges: </Text>
+                              Waiting charges will be applied only if applicable, based on the actual waiting time recorded during the rental.
+                            </Text>
+                            <Text style={styles.breakdownDisclosure}>
+                              Traffic delays, congestion and normal travel time do not generate waiting charges.
+                            </Text>
+                            <Text style={styles.breakdownDisclosure}>
+                              <Text style={styles.breakdownDisclosureStrong}>Toll Charges: </Text>
+                              Toll charges are not included in the displayed rental fare. The customer must bear toll charges separately, if applicable.
+                            </Text>
+                          </>
+                        ) : (
+                          <>
+                            <Text style={styles.breakdownDistance}>
+                              Fare for {breakdownEstimate.distanceKm.toFixed(2)} km ride
+                            </Text>
+                            <View style={styles.breakdownCard}>
+                              <FareRow
+                                label={breakdownProduct.code === 'AUTO'
+                                  ? 'Fixed base fare for 1.6km'
+                                  : 'Fixed base fare for 3km'}
+                                amount={breakdownEstimate.baseAmount}
+                              />
+                              {breakdownDistanceItems.length > 0
+                                ? breakdownDistanceItems.map((item, index) => (
+                                    <FareRow
+                                      key={`${item.label}-${index}`}
+                                      label={`${item.label}${item.distanceKm === undefined ? '' : ` · ${item.distanceKm.toFixed(2)} km`}`}
+                                      amount={item.amount}
+                                    />
+                                  ))
+                                : <FareRow label="Distance fare" amount={breakdownEstimate.distanceAmount} />}
+                              {breakdownEstimate.timeAmount > 0 ? (
+                                <FareRow label="Journey time" amount={breakdownEstimate.timeAmount} />
+                              ) : null}
+                              <FareRow
+                                label="Platform fee"
+                                amount={breakdownEstimate.platformFeeAmount}
+                              />
+                              {titaniumPointsByServiceType[breakdownProduct.code] ? (
+                                <FareRow
+                                  label={`${titaniumPointsByServiceType[breakdownProduct.code]} - Titanium points discount`}
+                                  amount={-(breakdownEstimate?.titaniumDiscountAmount ??
+                                    (titaniumPointsByServiceType[breakdownProduct.code] ?? 0) * 0.5)}
+                                />
+                              ) : null}
+                              <View style={styles.breakdownDivider} />
+                              <FareRow
+                                emphasized
+                                label="Estimated total"
+                                amount={breakdownEstimate.totalAmount}
+                              />
+                            </View>
+                          </>
+                        )
                       ) : breakdownError ? (
                         <Text accessibilityRole="alert" style={styles.errorText}>{breakdownError}</Text>
                       ) : (
@@ -1587,7 +1884,20 @@ export default function RoutePreviewScreen() {
               <Pressable
                 accessibilityRole="button"
                 nativeID="ride-points-control"
-                onPress={() => router.push('/titanium-points')}
+                onPress={() => {
+                  setFareRouteQuote(
+                    selectedRoute && estimate && pickup && drop
+                      ? {
+                          token: selectedRoute.fareRouteToken,
+                          expiresAt: estimate.expiresAt,
+                          customerId: customer?.id ?? null,
+                          pickup: { latitude: pickup.latitude, longitude: pickup.longitude },
+                          dropoff: { latitude: drop.latitude, longitude: drop.longitude },
+                        }
+                      : null,
+                  );
+                  router.push('/titanium-points');
+                }}
                 style={styles.footerOption}
               >
                 <LiquidGlassLayer
@@ -1645,6 +1955,8 @@ export default function RoutePreviewScreen() {
     </View>
   );
 }
+
+export default RoutePreviewScreen;
 
 function FareRow({
   label,
@@ -1853,6 +2165,14 @@ const styles = StyleSheet.create({
   headingCopy: {
     flex: 1,
   },
+  rentalHeadingBackButton: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 18,
+    backgroundColor: '#F1F1F1',
+  },
   title: {
     color: colors.black,
     fontSize: 20,
@@ -1893,6 +2213,27 @@ const styles = StyleSheet.create({
   productList: {
     gap: spacing.xs,
   },
+  rentalTripTypeCard: {
+    padding: spacing.sm,
+    gap: spacing.xs,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+    backgroundColor: colors.white,
+  },
+  rentalTripTypeTitle: { color: colors.black, fontSize: 13, fontWeight: '700' },
+  rentalTripTypeOptions: { flexDirection: 'row', gap: spacing.xs },
+  rentalTripTypeOption: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.sm,
+  },
+  rentalTripTypeOptionSelected: { backgroundColor: colors.black, borderColor: colors.black },
+  rentalTripTypeOptionText: { color: colors.black, fontSize: 12, fontWeight: '700' },
+  rentalTripTypeOptionTextSelected: { color: colors.white },
   productCard: {
     minHeight: 62,
     paddingHorizontal: spacing.sm,
@@ -2059,6 +2400,15 @@ const styles = StyleSheet.create({
   breakdownDistance: {
     color: colors.textSecondary,
     fontSize: 10,
+  },
+  breakdownDisclosure: {
+    color: colors.textSecondary,
+    fontSize: 10,
+    lineHeight: 15,
+  },
+  breakdownDisclosureStrong: {
+    color: colors.black,
+    fontWeight: '700',
   },
   breakdownCard: {
     paddingHorizontal: spacing.sm,

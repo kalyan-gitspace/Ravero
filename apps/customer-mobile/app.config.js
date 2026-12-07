@@ -4,6 +4,12 @@ module.exports = ({ config }) => ({
   plugins: [
     ...(config.plugins || []),
     [
+      'react-native-maps',
+      {
+        iosGoogleMapsApiKey: process.env.EXPO_PUBLIC_GOOGLE_MAPS_IOS_KEY,
+      },
+    ],
+    [
       'expo-build-properties',
       {
         android: {

@@ -169,7 +169,7 @@ body {
   background-color: var(--ride-breakdown-pressed) !important;
 }
 
-[id^="ride-use-ti-points-"].metallicss {
+[id^="ride-use-ti-points-"] {
   --convexity: 2;
   --metal: neutral;
   background-color: #ffffff !important;

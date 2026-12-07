@@ -20,6 +20,13 @@ enum UserStatus {
   PENDING_VERIFICATION
 }
 
+enum RentalTripType {
+  ONE_WAY
+  ROUND_TRIP
+
+  @@map("rental_trip_type")
+}
+
 model Role {
   id          String               @id @default(uuid()) @db.Uuid
   name        String               @unique @db.VarChar(64)
@@ -76,6 +83,7 @@ model User {
   customerBookings     Booking[]             @relation("CustomerBookings")
   driverBookings       Booking[]             @relation("DriverBookings")
   driverFareActivations BookingFareActivation[] @relation("DriverFareActivations")
+  rentalWaitingSessions RentalWaitingSession[] @relation("RentalWaitingDriver")
   paymentRecords       PaymentRecord[]
   rewardRedemptions    RewardRedemption[]
   titaniumAccounts     TitaniumAccount[]
@@ -333,6 +341,14 @@ model Booking {
   requestHash      String?       @db.Char(64)
   status           String        @default("REQUESTED") @db.VarChar(32)
   scheduledAt      DateTime?
+  isRental         Boolean       @default(false)
+  rentalTripType   RentalTripType @default(ONE_WAY)
+  rentalRatePerKm  Decimal?      @db.Decimal(6, 2)
+  rentalWaitingRatePerMinute Decimal? @db.Decimal(6, 2)
+  rentalActualDistanceMeters Decimal? @db.Decimal(12, 2)
+  rentalTollsAmount Decimal      @default(0) @db.Decimal(10, 2)
+  rentalParkingAmount Decimal    @default(0) @db.Decimal(10, 2)
+  rentalFareFinalizedAt DateTime?
   titaniumPointsRedeemed Decimal @default(0) @db.Decimal(10, 2)
   titaniumDiscountAmount Decimal @default(0) @db.Decimal(10, 2)
   startedAt        DateTime?
@@ -354,12 +370,32 @@ model Booking {
   platformCommissions PlatformCommission[]
   tripShares          TripShare[]
   safetyIncidents     SafetyIncident[]
+  rentalWaitingSessions RentalWaitingSession[]
 
   @@index([customerId])
   @@index([driverId])
   @@index([status])
   @@unique([customerId, idempotencyKey])
   @@map("bookings")
+}
+
+model RentalWaitingSession {
+  id              String   @id @default(uuid()) @db.Uuid
+  bookingId       String   @db.Uuid
+  driverId        String   @db.Uuid
+  status          String   @default("REQUESTED") @db.VarChar(32)
+  requestedAt     DateTime @default(now())
+  acceptedAt      DateTime?
+  endedAt         DateTime?
+  durationSeconds Int      @default(0)
+  chargeAmount    Decimal  @default(0) @db.Decimal(10, 2)
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  driver  User    @relation("RentalWaitingDriver", fields: [driverId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId, requestedAt])
+  @@index([driverId, status])
+  @@map("rental_waiting_sessions")
 }
 
 model BookingStop {

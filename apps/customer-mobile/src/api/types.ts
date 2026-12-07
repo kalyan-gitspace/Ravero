@@ -107,6 +107,8 @@ export interface BookingRequest {
   dropoff: BookingLocation;
   stops: BookingLocation[];
   scheduledAt?: string;
+  rental?: boolean;
+  rentalTripType?: 'ONE_WAY' | 'ROUND_TRIP';
   titaniumPoints?: number;
   paymentMode?: 'CASH';
 }
@@ -134,6 +136,10 @@ export interface BookingEstimate {
   expiresAt: string;
   titaniumPointsRedeemed?: number;
   titaniumDiscountAmount?: number;
+  rental?: boolean;
+  rentalTripType?: 'ONE_WAY' | 'ROUND_TRIP';
+  rentalRatePerKm?: number;
+  waitingRatePerMinute?: number;
 }
 
 export interface CustomerBooking {
@@ -149,6 +155,17 @@ export interface CustomerBooking {
   paymentStatus: string;
   titaniumPointsRedeemed: number;
   titaniumDiscountAmount: number;
+  rental: boolean;
+  rentalTripType: 'ONE_WAY' | 'ROUND_TRIP';
+  waitingSessions: {
+    id: string;
+    status: string;
+    requestedAt: string;
+    acceptedAt: string | null;
+    endedAt: string | null;
+    durationSeconds: number;
+    chargeAmount: number;
+  }[];
   createdAt: string;
   updatedAt: string;
 }

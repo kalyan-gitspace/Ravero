@@ -33,8 +33,25 @@ import {
 
 type AppSection = 'home' | 'rides' | 'earnings' | 'profile';
 
+const driverVehicleTypes = [
+  { code: 'AUTO', label: 'Auto' },
+  { code: 'CAB_ECO_NON_AC', label: 'Eco Non-AC' },
+  { code: 'CAB_ECO_AC', label: 'Eco AC' },
+  { code: 'CAB_PREMIUM_NON_AC', label: 'Premium Non-AC' },
+  { code: 'CAB_PREMIUM_AC', label: 'Premium AC' },
+  { code: 'CAB_XL_NON_AC', label: 'XL Non-AC' },
+  { code: 'CAB_XL_AC', label: 'XL AC' },
+] as const;
+
 function messageFrom(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
+}
+
+function formatWaitingDuration(acceptedAt: string | null, now: number): string {
+  if (!acceptedAt || now <= 0) return 'Waiting timer is running.';
+  const seconds = Math.max(0, Math.floor((now - new Date(acceptedAt).getTime()) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  return `Waiting for ${minutes}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 function money(amount: number): string {
@@ -90,7 +107,7 @@ function Field({
   value: string;
   onChangeText: (value: string) => void;
   placeholder: string;
-  keyboardType?: 'default' | 'phone-pad' | 'number-pad';
+  keyboardType?: 'default' | 'phone-pad' | 'number-pad' | 'decimal-pad';
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
 }) {
   return (
@@ -141,6 +158,9 @@ export default function IndexScreen() {
   const [appIsActive, setAppIsActive] = useState(AppState.currentState === 'active');
   const [lastLocationAt, setLastLocationAt] = useState<Date | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
+  const [rentalDistanceKm, setRentalDistanceKm] = useState('');
+  const [rentalTollsAmount, setRentalTollsAmount] = useState('0');
+  const [rentalParkingAmount, setRentalParkingAmount] = useState('0');
 
   const dashboardInFlight = useRef(false);
   const locationUpdateInFlight = useRef(false);
@@ -153,6 +173,11 @@ export default function IndexScreen() {
   const [vehicleColor, setVehicleColor] = useState('');
   const [vehiclePlate, setVehiclePlate] = useState('');
   const [vehicleRegistration, setVehicleRegistration] = useState('');
+  const [vehicleServiceTypeCode, setVehicleServiceTypeCode] = useState('AUTO');
+
+  const waitingTimerActive = rides.some((ride) =>
+    ride.waitingSessions.some((session) => session.status === 'ACCEPTED'),
+  );
 
   const reloadDashboard = useCallback(async () => {
     if (dashboardInFlight.current) return;
@@ -179,6 +204,7 @@ export default function IndexScreen() {
       setVehicleColor(nextProfile.vehicle?.color ?? '');
       setVehiclePlate(nextProfile.vehicle?.plateNumber ?? '');
       setVehicleRegistration(nextProfile.vehicle?.registrationNumber ?? '');
+      setVehicleServiceTypeCode(nextProfile.vehicle?.categoryCode ?? 'AUTO');
       setError(null);
       setRestoreError(null);
     } catch (requestError) {
@@ -224,14 +250,14 @@ export default function IndexScreen() {
   }, [restore]);
 
   useEffect(() => {
-    if (requests.length === 0) return undefined;
+    if (requests.length === 0 && !waitingTimerActive) return undefined;
     const initialUpdate = setTimeout(() => setCurrentTime(Date.now()), 0);
     const interval = setInterval(() => setCurrentTime(Date.now()), 1000);
     return () => {
       clearTimeout(initialUpdate);
       clearInterval(interval);
     };
-  }, [requests.length]);
+  }, [requests.length, waitingTimerActive]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state: AppStateStatus) => {
@@ -289,12 +315,13 @@ export default function IndexScreen() {
   }, [appIsActive, authenticated, profile?.isAvailable, rides]);
 
   useEffect(() => {
-    if (!authenticated || !profile?.isAvailable || !appIsActive) return undefined;
+    const hasActiveRide = rides.some((ride) => activeRideStatuses.has(ride.status));
+    if (!authenticated || (!profile?.isAvailable && !hasActiveRide) || !appIsActive) return undefined;
     const interval = setInterval(() => {
       void reloadDashboard();
     }, 8_000);
     return () => clearInterval(interval);
-  }, [appIsActive, authenticated, profile?.isAvailable, reloadDashboard]);
+  }, [appIsActive, authenticated, profile?.isAvailable, reloadDashboard, rides]);
 
   const runAction = async (key: string, action: () => Promise<void>) => {
     if (actionInFlight.current) return;
@@ -361,6 +388,7 @@ export default function IndexScreen() {
           color: string;
           plateNumber: string;
           registrationNumber: string;
+          serviceTypeCode: string;
         };
       } = {};
       if (fullName.trim() !== (profile.fullName ?? '')) data.fullName = fullName.trim();
@@ -377,6 +405,7 @@ export default function IndexScreen() {
       ];
       const vehicleChanged =
         !profile.vehicle ||
+        vehicleServiceTypeCode !== (profile.vehicle?.categoryCode ?? 'AUTO') ||
         vehicleValues.some((value, index) => {
           const current = [
             profile.vehicle?.make,
@@ -399,6 +428,7 @@ export default function IndexScreen() {
           color: vehicleColor.trim(),
           plateNumber: vehiclePlate.trim(),
           registrationNumber: vehicleRegistration.trim(),
+          serviceTypeCode: vehicleServiceTypeCode,
         };
       }
       if (!Object.keys(data).length) {
@@ -459,6 +489,26 @@ export default function IndexScreen() {
 
   const transitionRide = async (ride: DriverRide, status: DriverRideStatus) => {
     await runAction(`ride-${ride.id}`, async () => {
+      if (status === 'TRIP_COMPLETED' && ride.isRental) {
+        const distanceKm = Number(rentalDistanceKm);
+        const tollsAmount = Number(rentalTollsAmount);
+        const parkingAmount = Number(rentalParkingAmount);
+        if (
+          !Number.isFinite(distanceKm) ||
+          distanceKm <= 0 ||
+          !Number.isFinite(tollsAmount) ||
+          tollsAmount < 0 ||
+          !Number.isFinite(parkingAmount) ||
+          parkingAmount < 0
+        ) {
+          throw new Error('Enter the actual rental distance and valid toll and parking amounts.');
+        }
+        await driverApi.finalizeRentalFare(ride.id, {
+          actualDistanceMeters: Math.round(distanceKm * 1000),
+          tollsAmount,
+          parkingAmount,
+        });
+      }
       const updatedRide = await driverApi.updateRideStatus(ride.id, status);
       setRides((current) => [updatedRide, ...current.filter((item) => item.id !== ride.id)]);
       setNotice(status === 'TRIP_COMPLETED' ? 'Trip completed. Cash collection recorded.' : `Ride marked ${titleCase(status)}.`);
@@ -466,6 +516,23 @@ export default function IndexScreen() {
     });
   };
 
+  const respondToWaiting = async (
+    ride: DriverRide,
+    sessionId: string,
+    action: 'ACCEPT' | 'DECLINE' | 'RESUME',
+  ) => {
+    await runAction(`waiting-${ride.id}`, async () => {
+      await driverApi.respondToRentalWaiting(ride.id, sessionId, action);
+      setNotice(
+        action === 'ACCEPT'
+          ? 'Waiting timer started.'
+          : action === 'DECLINE'
+            ? 'Waiting request declined. No waiting charge was added.'
+            : 'Waiting timer stopped and the ride resumed.',
+      );
+      await reloadDashboard();
+    });
+  };
   const markRead = async (notification: DriverNotification) => {
     await runAction(`notification-${notification.id}`, async () => {
       await driverApi.markNotificationRead(notification.id);
@@ -477,6 +544,12 @@ export default function IndexScreen() {
 
   const activeRide = rides.find((ride) => activeRideStatuses.has(ride.status)) ?? null;
   const activeRideNextStatus = activeRide ? getNextRideStatus(activeRide.status) : null;
+  const activeWaitingRequest = activeRide?.waitingSessions.find(
+    (session) => session.status === 'REQUESTED',
+  );
+  const activeWaitingSession = activeRide?.waitingSessions.find(
+    (session) => session.status === 'ACCEPTED',
+  );
   const isVerified =
     profile?.accountStatus === 'ACTIVE' &&
     profile.isPhoneVerified &&
@@ -547,7 +620,7 @@ export default function IndexScreen() {
                   value={otp}
                   onChangeText={setOtp}
                   placeholder="6-digit code"
-                  keyboardType="number-pad"
+                  keyboardType="decimal-pad"
                   autoCapitalize="none"
                 />
                 {developmentOtp ? (
@@ -609,7 +682,7 @@ export default function IndexScreen() {
               <Text style={styles.bodyText}>
                 {isVerified
                   ? 'You can receive passenger requests within 5 km while your location is fresh.'
-                  : 'Profile, driving licence, and Auto vehicle RC must be approved before you can go online.'}
+                  : 'Profile, driving licence, and vehicle registration must be approved before you can go online.'}
               </Text>
               {profile?.isAvailable && lastLocationAt ? (
                 <Text style={styles.smallMuted}>Location sent {lastLocationAt.toLocaleTimeString()}</Text>
@@ -638,15 +711,105 @@ export default function IndexScreen() {
                 <Text style={styles.cardTitle}>{titleCase(activeRide.status)}</Text>
                 <RideDetails ride={activeRide} />
                 {activeRideNextStatus ? (
+                  activeRide.isRental &&
+                  activeRide.status === 'TRIP_STARTED' &&
+                  !activeRide.waitingSessions.some((session) => session.status === 'REQUESTED') &&
+                  !activeRide.waitingSessions.some((session) => session.status === 'ACCEPTED') ? (
+                    <View style={styles.rideDetails}>
+                      <Field
+                        label="Actual rental distance (km)"
+                        value={rentalDistanceKm}
+                        onChangeText={setRentalDistanceKm}
+                        placeholder="0.0"
+                        keyboardType="decimal-pad"
+                        autoCapitalize="none"
+                      />
+                      <Field
+                        label="Tolls at actuals (₹)"
+                        value={rentalTollsAmount}
+                        onChangeText={setRentalTollsAmount}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                        autoCapitalize="none"
+                      />
+                      <Field
+                        label="Parking at actuals (₹)"
+                        value={rentalParkingAmount}
+                        onChangeText={setRentalParkingAmount}
+                        placeholder="0"
+                        keyboardType="number-pad"
+                        autoCapitalize="none"
+                      />
+                    </View>
+                  ) : null
+                ) : null}
+                {activeRide.waitingSessions.find((session) => session.status === 'REQUESTED') ? (
+                  <View style={styles.card}>
+                    <Text style={styles.cardTitle}>Customer requested waiting</Text>
+                    <Text style={styles.bodyText}>Accept to start the waiting timer, or decline to add no waiting charge.</Text>
+                    <View style={styles.buttonRow}>
+                      <View style={styles.flex}>
+                        <Button
+                          title="Accept"
+                          disabled={Boolean(working)}
+                          onPress={() => void respondToWaiting(
+                            activeRide,
+                            activeWaitingRequest!.id,
+                            'ACCEPT',
+                          )}
+                        />
+                      </View>
+                      <View style={styles.flex}>
+                        <Button
+                          title="Decline"
+                          secondary
+                          disabled={Boolean(working)}
+                          onPress={() => void respondToWaiting(
+                            activeRide,
+                            activeWaitingRequest!.id,
+                            'DECLINE',
+                          )}
+                        />
+                      </View>
+                    </View>
+                  </View>
+                ) : null}
+                {activeRide.waitingSessions.find((session) => session.status === 'ACCEPTED') ? (
+                  <View style={styles.card}>
+                    <Text style={styles.cardTitle}>Waiting timer active</Text>
+                    <Text style={styles.bodyText}>
+                      {formatWaitingDuration(
+                        activeWaitingSession?.acceptedAt ?? null,
+                        currentTime,
+                      )}
+                    </Text>
+                    <Button
+                      title="Resume Ride"
+                      disabled={Boolean(working)}
+                      onPress={() => void respondToWaiting(
+                        activeRide,
+                        activeWaitingSession!.id,
+                        'RESUME',
+                      )}
+                    />
+                  </View>
+                ) : null}
+                {activeRideNextStatus ? (
                   <Button
                     title={
                       working === `ride-${activeRide.id}`
                         ? 'Updating…'
                         : activeRide.status === 'TRIP_STARTED'
-                          ? 'Complete trip · cash collected'
+                          ? activeRide.isRental
+                            ? 'Finalize rental & complete'
+                            : 'Complete trip · cash collected'
                         : `Mark ${titleCase(activeRideNextStatus)}`
                     }
-                    disabled={Boolean(working)}
+                    disabled={
+                      Boolean(working) ||
+                      Boolean(activeWaitingRequest) ||
+                      Boolean(activeWaitingSession)
+                    }
                     onPress={() => void transitionRide(activeRide, activeRideNextStatus)}
                   />
                 ) : null}
@@ -769,7 +932,31 @@ export default function IndexScreen() {
                 placeholder="Licence number"
                 autoCapitalize="characters"
               />
-              <Text style={styles.sectionTitle}>Auto vehicle</Text>
+              <Text style={styles.sectionTitle}>Vehicle type</Text>
+              <View style={styles.vehicleTypeOptions}>
+                {driverVehicleTypes.map((vehicleType) => (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: vehicleServiceTypeCode === vehicleType.code }}
+                    key={vehicleType.code}
+                    onPress={() => setVehicleServiceTypeCode(vehicleType.code)}
+                    style={[
+                      styles.vehicleTypeOption,
+                      vehicleServiceTypeCode === vehicleType.code && styles.vehicleTypeOptionSelected,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.vehicleTypeOptionText,
+                        vehicleServiceTypeCode === vehicleType.code && styles.vehicleTypeOptionTextSelected,
+                      ]}
+                    >
+                      {vehicleType.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.sectionTitle}>Vehicle details</Text>
               <Field label="Make" value={vehicleMake} onChangeText={setVehicleMake} placeholder="Vehicle make" />
               <Field label="Model" value={vehicleModel} onChangeText={setVehicleModel} placeholder="Vehicle model" />
               <Field
@@ -822,6 +1009,11 @@ function RideDetails({ ride }: { ride: DriverRide }) {
       <Text style={styles.smallStrong}>
         {ride.distanceKm.toFixed(2)} km · {Math.round(ride.estimatedDurationMinutes)} min · {money(ride.estimatedFare)}
       </Text>
+      {ride.isRental ? (
+        <Text style={styles.smallMuted}>
+          {ride.rentalTripType === 'ROUND_TRIP' ? 'Round-trip' : 'One-way'} rental fare uses actual distance, accepted waiting, and actual toll/parking.
+        </Text>
+      ) : null}
       <Text style={styles.smallMuted}>Payment · Cash · {titleCase(ride.paymentStatus)}</Text>
     </View>
   );
@@ -852,6 +1044,7 @@ function RequestCard({
       <Text style={styles.bodyText}>Pickup · {request.pickup.label} — {request.pickup.address}</Text>
       <Text style={styles.bodyText}>Dropoff · {request.dropoff.label} — {request.dropoff.address}</Text>
       <Text style={styles.smallStrong}>
+        {request.isRental ? `${request.rentalTripType === 'ROUND_TRIP' ? 'Round trip' : 'One way'} rental · ${request.serviceTypeName} · ` : ''}
         {request.distanceKm.toFixed(2)} km · {Math.round(request.estimatedDurationMinutes)} min · Cash
       </Text>
       <View style={styles.buttonRow}>
@@ -1060,6 +1253,17 @@ const styles = StyleSheet.create({
   buttonText: { color: COLORS.ink, fontSize: 15, fontWeight: '800' },
   secondaryButtonText: { color: COLORS.ink },
   field: { gap: 6, marginTop: 10 },
+  vehicleTypeOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  vehicleTypeOption: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 18,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  vehicleTypeOptionSelected: { backgroundColor: COLORS.ink, borderColor: COLORS.ink },
+  vehicleTypeOptionText: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
+  vehicleTypeOptionTextSelected: { color: COLORS.surface },
   fieldLabel: { color: COLORS.ink, fontSize: 13, fontWeight: '700' },
   input: {
     height: 48,

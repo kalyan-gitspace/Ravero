@@ -240,6 +240,13 @@ class CustomerApiClient {
     return result.booking;
   }
 
+  async requestRentalWaiting(bookingId: string): Promise<void> {
+    await this.request<{ waitingSession: CustomerBooking['waitingSessions'][number] }>(
+      `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/waiting-requests`,
+      { method: 'POST', body: JSON.stringify({}) },
+    );
+  }
+
   async getDriverLocation(bookingId: string): Promise<DriverLiveLocation> {
     return this.request<DriverLiveLocation>(
       `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/driver-location`,

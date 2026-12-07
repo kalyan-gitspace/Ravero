@@ -16,6 +16,7 @@ type BookingWithRelations = Prisma.BookingGetPayload<{
     stops: { orderBy: { sequence: 'asc' } };
     fareEstimate: { include: { breakdowns: true } };
     paymentRecords: { orderBy: { createdAt: 'desc' } };
+    rentalWaitingSessions: { orderBy: { requestedAt: 'asc' } };
   };
 }>;
 
@@ -81,16 +82,39 @@ function toBookingRecord(booking: BookingWithRelations): BookingRecord {
       distanceBreakdown: booking.fareEstimate.breakdowns
         .filter((breakdown) => breakdown.label !== 'Platform fee' && !breakdown.label.toLowerCase().includes('titanium points discount'))
         .map((breakdown) => ({
-        label: breakdown.label,
-        amount: Number(breakdown.amount),
+          label: breakdown.label,
+          amount: Number(breakdown.amount),
         })),
       isDevelopmentEstimate: false,
       expiresAt: (booking.fareEstimate.expiresAt ?? booking.fareEstimate.createdAt).toISOString(),
+      ...(booking.isRental
+        ? {
+            rental: true,
+            rentalTripType: booking.rentalTripType,
+            rentalRatePerKm: booking.rentalRatePerKm === null
+              ? undefined
+              : Number(booking.rentalRatePerKm),
+            waitingRatePerMinute: booking.rentalWaitingRatePerMinute === null
+              ? undefined
+              : Number(booking.rentalWaitingRatePerMinute),
+          }
+        : {}),
     },
     paymentMode: 'CASH',
     paymentStatus: paymentRecord.status,
     titaniumPointsRedeemed: Number(booking.titaniumPointsRedeemed),
     titaniumDiscountAmount: Number(booking.titaniumDiscountAmount),
+    rental: booking.isRental,
+    rentalTripType: booking.rentalTripType,
+    waitingSessions: booking.rentalWaitingSessions.map((session) => ({
+      id: session.id,
+      status: session.status,
+      requestedAt: session.requestedAt,
+      acceptedAt: session.acceptedAt,
+      endedAt: session.endedAt,
+      durationSeconds: session.durationSeconds,
+      chargeAmount: Number(session.chargeAmount),
+    })),
     createdAt: booking.createdAt,
     updatedAt: booking.updatedAt,
   };
@@ -103,6 +127,7 @@ const bookingIncludes = {
   stops: { orderBy: { sequence: 'asc' as const } },
   fareEstimate: { include: { breakdowns: true } },
   paymentRecords: { orderBy: { createdAt: 'desc' as const } },
+  rentalWaitingSessions: { orderBy: { requestedAt: 'asc' as const } },
 } as const;
 
 function isUniqueConstraintError(error: unknown): boolean {
@@ -166,7 +191,8 @@ export class PrismaBookingRepository implements BookingRepository {
           return toBookingRecord(existing);
         }
 
-        const redeemedPoints = data.request.titaniumPoints ?? 0;
+        const redeemedPoints =
+          data.fareEstimate.titaniumPointsRedeemed ?? data.request.titaniumPoints ?? 0;
         if (redeemedPoints > 0) {
           const account = await transaction.titaniumAccount.findFirst({
             where: { userId: data.customerId },
@@ -228,7 +254,14 @@ export class PrismaBookingRepository implements BookingRepository {
             serviceTypeId: data.serviceType.id,
             pickupAddressId: pickup.id,
             dropoffAddressId: dropoff.id,
-            titaniumPointsRedeemed: data.request.titaniumPoints ?? 0,
+            titaniumPointsRedeemed: redeemedPoints,
+            isRental: data.request.rental ?? false,
+            rentalTripType: data.request.rentalTripType ?? 'ONE_WAY',
+            rentalRatePerKm: data.fareEstimate.rentalRatePerKm,
+            rentalWaitingRatePerMinute: data.fareEstimate.waitingRatePerMinute,
+            rentalActualDistanceMeters: null,
+            rentalTollsAmount: 0,
+            rentalParkingAmount: 0,
             titaniumDiscountAmount: data.fareEstimate.titaniumDiscountAmount ?? 0,
             idempotencyKey: data.idempotencyKey,
             requestHash: data.requestHash,
@@ -465,6 +498,10 @@ export class PrismaBookingRepository implements BookingRepository {
           pickupAddressId: pickup.id,
           dropoffAddressId: dropoff.id,
           scheduledAt: data.request.scheduledAt,
+          isRental: data.request.rental ?? false,
+          rentalTripType: data.request.rentalTripType ?? 'ONE_WAY',
+          rentalRatePerKm: data.fareEstimate.rentalRatePerKm,
+          rentalWaitingRatePerMinute: data.fareEstimate.waitingRatePerMinute,
           titaniumPointsRedeemed: retainedPoints,
           titaniumDiscountAmount: pointsDiscount,
         },

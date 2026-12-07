@@ -1,7 +1,8 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../errors/AppError.js';
-import { calculateCabFareAfterAcActivation, isCabNonAcTariffCode } from '../booking/fare.js';
+import { calculateCabFareAfterAcActivation, isCabNonAcTariffCode, isCabTariffCode } from '../booking/fare.js';
+import { calculateRentalFare, calculateRentalWaitingCharge } from '../booking/rentalFare.js';
 import { prisma } from '../db/client.js';
 import type {
   DriverCoordinates,
@@ -14,6 +15,7 @@ import type {
   DriverRepository,
   DriverRideRecord,
   DriverRideRequest,
+  RentalWaitingAction,
 } from './types.js';
 
 const profileInclude = {
@@ -29,10 +31,12 @@ const profileInclude = {
 } as const;
 
 const rideInclude = {
+  serviceType: true,
   pickupAddress: true,
   dropoffAddress: true,
   fareEstimate: true,
   paymentRecords: { orderBy: { createdAt: 'desc' as const } },
+  rentalWaitingSessions: { orderBy: { requestedAt: 'asc' as const } },
 } as const;
 
 const verifiedProfileInclude = {
@@ -56,6 +60,15 @@ type DriverBookingWithRelations = Prisma.BookingGetPayload<{
 const activeRideStatuses = ['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'TRIP_STARTED'];
 
 function isDriverVerified(profile: DriverProfileWithVerification): boolean {
+  const supportedVehicleSlugs = new Set([
+    'auto',
+    'cab-eco-non-ac',
+    'cab-eco-ac',
+    'cab-premium-non-ac',
+    'cab-premium-ac',
+    'cab-xl-non-ac',
+    'cab-xl-ac',
+  ]);
   return (
     profile.status === 'APPROVED' &&
     profile.user.status === 'ACTIVE' &&
@@ -64,13 +77,12 @@ function isDriverVerified(profile: DriverProfileWithVerification): boolean {
     profile.documents.some(
       (document) => document.documentType === 'DRIVING_LICENCE' && document.status === 'APPROVED',
     ) &&
-    profile.vehicles.some(
-      (vehicle) =>
-        vehicle.status === 'ACTIVE' &&
-        vehicle.vehicleCategory.slug === 'auto' &&
-        vehicle.documents.some(
-          (document) => document.documentType === 'RC' && document.status === 'APPROVED',
-        ),
+    profile.vehicles.some((vehicle) =>
+      vehicle.status === 'ACTIVE' &&
+      supportedVehicleSlugs.has(vehicle.vehicleCategory.slug) &&
+      vehicle.documents.some(
+        (document) => document.documentType === 'RC' && document.status === 'APPROVED',
+      ),
     )
   );
 }
@@ -116,7 +128,7 @@ function mapProfile(profile: DriverProfileWithRelations): DriverProfileRecord {
           color: vehicle.color,
           plateNumber: vehicle.plateNumber,
           registrationNumber: vehicle.registrationNumber,
-          categoryCode: vehicle.vehicleCategory.slug.toUpperCase(),
+          categoryCode: vehicle.vehicleCategory.slug.toUpperCase().replaceAll('-', '_'),
           status: vehicle.status,
           documents: vehicle.documents.map(mapDocument),
         }
@@ -146,6 +158,17 @@ function mapRide(booking: DriverBookingWithRelations): DriverRideRecord {
     distanceKm: Number(booking.fareEstimate.distanceMeters) / 1000,
     estimatedDurationMinutes: booking.fareEstimate.estimatedDurationSeconds / 60,
     estimatedFare: Number(booking.paymentRecords[0]?.amount ?? booking.fareEstimate.totalAmount),
+    isRental: booking.isRental,
+    rentalTripType: booking.rentalTripType,
+    waitingSessions: booking.rentalWaitingSessions.map((session) => ({
+      id: session.id,
+      status: session.status,
+      requestedAt: session.requestedAt,
+      acceptedAt: session.acceptedAt,
+      endedAt: session.endedAt,
+      durationSeconds: session.durationSeconds,
+      chargeAmount: Number(session.chargeAmount),
+    })),
     paymentStatus: booking.paymentRecords[0]?.status ?? 'UNKNOWN',
     createdAt: booking.createdAt,
     completedAt: booking.completedAt,
@@ -228,15 +251,17 @@ export class PrismaDriverRepository implements DriverRepository {
       }
 
       if (input.vehicle) {
-        const autoService = await transaction.serviceType.findUnique({
-          where: { code: 'AUTO' },
+        const vehicleService = await transaction.serviceType.findUnique({
+          where: { code: input.vehicle.serviceTypeCode ?? 'AUTO' },
           include: { vehicleCategory: true },
         });
-        if (!autoService?.vehicleCategory?.active) {
-          throw new AppError(400, 'VEHICLE_CATEGORY_UNAVAILABLE', 'The Auto vehicle category is not configured.');
+        if (!vehicleService?.vehicleCategory?.active) {
+          throw new AppError(400, 'VEHICLE_CATEGORY_UNAVAILABLE', 'The selected vehicle category is not configured.');
         }
         const vehicle = await transaction.vehicle.findFirst({
-          where: { driverProfileId: current.id, vehicleCategoryId: autoService.vehicleCategoryId! },
+          where: {
+            driverProfileId: current.id,
+          },
           orderBy: { createdAt: 'desc' },
         });
         const vehicleData = {
@@ -246,7 +271,7 @@ export class PrismaDriverRepository implements DriverRepository {
           color: input.vehicle.color,
           plateNumber: input.vehicle.plateNumber,
           registrationNumber: input.vehicle.registrationNumber,
-          vehicleCategoryId: autoService.vehicleCategoryId!,
+          vehicleCategoryId: vehicleService.vehicleCategoryId!,
           status: 'PENDING',
         };
         const savedVehicle = vehicle
@@ -321,7 +346,7 @@ export class PrismaDriverRepository implements DriverRepository {
         throw new AppError(
           403,
           'DRIVER_VERIFICATION_REQUIRED',
-          'Driver, licence, and Auto vehicle verification must be approved before going online.',
+          'Driver, licence, and vehicle registration verification must be approved before going online.',
         );
       }
       if (!coordinates) {
@@ -427,15 +452,40 @@ export class PrismaDriverRepository implements DriverRepository {
     });
     if (activeRide) return [];
 
+    const activeVehicleCategoryIds = profile.vehicles
+      .filter((vehicle) => vehicle.status === 'ACTIVE')
+      .map((vehicle) => vehicle.vehicleCategoryId);
+    if (activeVehicleCategoryIds.length === 0) return [];
     const candidates = await this.database.booking.findMany({
       where: {
         status: 'REQUESTED',
         driverId: null,
-        serviceType: { code: 'AUTO', active: true },
-        OR: [{ scheduledAt: null }, { scheduledAt: { lte: now } }],
+        AND: [
+          {
+            OR: [
+              {
+                isRental: false,
+                serviceType: {
+                  code: 'AUTO',
+                  active: true,
+                  vehicleCategoryId: { in: activeVehicleCategoryIds },
+                },
+              },
+              {
+                isRental: true,
+                serviceType: {
+                  active: true,
+                  vehicleCategoryId: { in: activeVehicleCategoryIds },
+                },
+              },
+            ],
+          },
+          { OR: [{ scheduledAt: null }, { scheduledAt: { lte: now } }] },
+        ],
         fareEstimate: { is: { distanceMeters: { gt: 0 } } },
       },
       include: {
+        serviceType: true,
         pickupAddress: true,
         dropoffAddress: true,
         fareEstimate: true,
@@ -460,6 +510,12 @@ export class PrismaDriverRepository implements DriverRepository {
       ) {
         continue;
       }
+      if (
+        booking.serviceType.vehicleCategoryId === null ||
+        !activeVehicleCategoryIds.includes(booking.serviceType.vehicleCategoryId)
+      ) {
+        continue;
+      }
       const pickup = {
         latitude: Number(booking.pickupAddress.latitude),
         longitude: Number(booking.pickupAddress.longitude),
@@ -470,6 +526,9 @@ export class PrismaDriverRepository implements DriverRepository {
       if (!assignment) continue;
       offers.push({
         id: booking.id,
+        isRental: booking.isRental,
+        rentalTripType: booking.rentalTripType,
+        serviceTypeName: booking.serviceType.name,
         pickup: {
           label: booking.pickupAddress.label,
           address: booking.pickupAddress.addressLine,
@@ -591,6 +650,16 @@ export class PrismaDriverRepository implements DriverRepository {
         throw new AppError(409, 'RIDE_REQUEST_UNAVAILABLE', 'This ride request has already been accepted or cancelled.');
       }
       if (
+        booking.isRental &&
+        !profile.vehicles.some(
+          (vehicle) =>
+            vehicle.status === 'ACTIVE' &&
+            vehicle.vehicleCategoryId === booking.serviceType.vehicleCategoryId,
+        )
+      ) {
+        throw new AppError(409, 'RENTAL_VEHICLE_MISMATCH', 'This rental requires a different Cab category.');
+      }
+      if (
         booking.pickupAddress.latitude === null ||
         booking.pickupAddress.longitude === null
       ) {
@@ -706,6 +775,14 @@ export class PrismaDriverRepository implements DriverRepository {
         throw new AppError(404, 'DRIVER_RIDE_NOT_FOUND', 'Ride was not found for this driver.');
       }
       if (booking.status === status) return mapRide(booking);
+      if (status === 'TRIP_COMPLETED' && booking.isRental) {
+        if (!booking.rentalFareFinalizedAt) {
+          throw new AppError(409, 'RENTAL_FARE_NOT_FINALIZED', 'Record the actual rental distance and charges before completing the ride.');
+        }
+        if (booking.rentalWaitingSessions.some((session) => ['REQUESTED', 'ACCEPTED'].includes(session.status))) {
+          throw new AppError(409, 'RENTAL_WAITING_ACTIVE', 'End or decline the active waiting request before completing the ride.');
+        }
+      }
       if (!allowedFrom.includes(booking.status)) {
         throw new AppError(409, 'RIDE_STATUS_TRANSITION_INVALID', 'The ride cannot move to the requested status.');
       }
@@ -766,6 +843,250 @@ export class PrismaDriverRepository implements DriverRepository {
     });
   }
 
+  async respondToRentalWaiting(
+    userId: string,
+    bookingId: string,
+    waitingSessionId: string,
+    action: RentalWaitingAction,
+    now: Date,
+  ): Promise<DriverRideRecord['waitingSessions'][number]> {
+    return this.database.$transaction(async (transaction) => {
+      const booking = await transaction.booking.findFirst({
+        where: { id: bookingId, driverId: userId, isRental: true, status: 'TRIP_STARTED' },
+        select: {
+          id: true,
+          customerId: true,
+          serviceType: { select: { code: true } },
+          rentalWaitingRatePerMinute: true,
+        },
+      });
+      if (!booking) {
+        throw new AppError(404, 'RENTAL_NOT_ACTIVE', 'An active rental was not found for this driver.');
+      }
+      const session = await transaction.rentalWaitingSession.findFirst({
+        where: { id: waitingSessionId, bookingId, driverId: userId },
+      });
+      if (!session) {
+        throw new AppError(404, 'RENTAL_WAITING_NOT_FOUND', 'The waiting request was not found.');
+      }
+
+      let updated;
+      if (action === 'ACCEPT') {
+        if (session.status !== 'REQUESTED') {
+          throw new AppError(409, 'RENTAL_WAITING_TRANSITION_INVALID', 'This waiting request is no longer awaiting a response.');
+        }
+        updated = await transaction.rentalWaitingSession.update({
+          where: { id: session.id },
+          data: { status: 'ACCEPTED', acceptedAt: now },
+        });
+        await transaction.notification.create({
+          data: {
+            userId: booking.customerId,
+            title: 'Waiting request accepted',
+            body: 'Your driver accepted the request. The waiting timer has started.',
+            type: 'RENTAL_WAITING',
+            metadata: { bookingId, waitingSessionId },
+          },
+        });
+      } else if (action === 'DECLINE') {
+        if (session.status !== 'REQUESTED') {
+          throw new AppError(409, 'RENTAL_WAITING_TRANSITION_INVALID', 'Only a pending waiting request can be declined.');
+        }
+        updated = await transaction.rentalWaitingSession.update({
+          where: { id: session.id },
+          data: { status: 'DECLINED', endedAt: now },
+        });
+        await transaction.notification.create({
+          data: {
+            userId: booking.customerId,
+            title: 'Waiting request declined',
+            body: 'Your driver declined the request. No waiting charge was added.',
+            type: 'RENTAL_WAITING',
+            metadata: { bookingId, waitingSessionId },
+          },
+        });
+      } else {
+        if (session.status !== 'ACCEPTED' || !session.acceptedAt) {
+          throw new AppError(409, 'RENTAL_WAITING_TRANSITION_INVALID', 'There is no accepted waiting session to resume.');
+        }
+        if (!isCabTariffCode(booking.serviceType.code) || booking.rentalWaitingRatePerMinute === null) {
+          throw new AppError(500, 'RENTAL_TARIFF_MISSING', 'The rental waiting tariff is not configured.');
+        }
+        const durationSeconds = Math.max(0, Math.floor((now.getTime() - session.acceptedAt.getTime()) / 1000));
+        const chargeAmount = calculateRentalWaitingCharge(
+          durationSeconds,
+          Number(booking.rentalWaitingRatePerMinute),
+        );
+        updated = await transaction.rentalWaitingSession.update({
+          where: { id: session.id },
+          data: {
+            status: 'ENDED',
+            endedAt: now,
+            durationSeconds,
+            chargeAmount,
+          },
+        });
+        await transaction.notification.create({
+        data: {
+          userId: booking.customerId,
+          title: 'Waiting session ended',
+          body: `Your driver resumed the ride. Waiting time: ${durationSeconds} seconds; charge: ₹${chargeAmount.toFixed(2)}.`,
+          type: 'RENTAL_WAITING',
+          metadata: { bookingId, waitingSessionId },
+        },
+        });
+      }
+      return {
+        id: updated.id,
+        status: updated.status,
+        requestedAt: updated.requestedAt,
+        acceptedAt: updated.acceptedAt,
+        endedAt: updated.endedAt,
+        durationSeconds: updated.durationSeconds,
+        chargeAmount: Number(updated.chargeAmount),
+      };
+    });
+  }
+
+  async finalizeRentalFare(
+    userId: string,
+    bookingId: string,
+    actualDistanceMeters: number,
+    tollsAmount: number,
+    parkingAmount: number,
+    now: Date,
+  ): Promise<DriverRideRecord> {
+    return this.database.$transaction(async (transaction) => {
+      const booking = await transaction.booking.findFirst({
+        where: { id: bookingId, driverId: userId, isRental: true },
+        include: {
+          ...rideInclude,
+          serviceType: true,
+          fareEstimate: { include: { breakdowns: true } },
+        },
+      });
+      if (!booking) {
+        throw new AppError(404, 'RENTAL_NOT_ACTIVE', 'An active rental was not found for this driver.');
+      }
+      if (booking.rentalFareFinalizedAt) {
+        return mapRide(booking);
+      }
+      if (booking.status !== 'TRIP_STARTED') {
+        throw new AppError(409, 'RENTAL_NOT_ACTIVE', 'A rental fare can only be finalized during an active ride.');
+      }
+      if (booking.rentalWaitingSessions.some((session) => ['REQUESTED', 'ACCEPTED'].includes(session.status))) {
+        throw new AppError(409, 'RENTAL_WAITING_ACTIVE', 'End or decline the active waiting request before finalizing the rental fare.');
+      }
+      if (
+        !booking.fareEstimate ||
+        !isCabTariffCode(booking.serviceType.code) ||
+        booking.rentalRatePerKm === null ||
+        booking.rentalWaitingRatePerMinute === null
+      ) {
+        throw new AppError(500, 'RENTAL_TARIFF_MISSING', 'The rental tariff or fare estimate is not configured.');
+      }
+
+      const waitingSeconds = booking.rentalWaitingSessions
+        .filter((session) => session.status === 'ENDED')
+        .reduce((total, session) => total + session.durationSeconds, 0);
+      const fare = calculateRentalFare(
+        actualDistanceMeters,
+        booking.serviceType.code,
+        waitingSeconds,
+        tollsAmount,
+        parkingAmount,
+        {
+          ratePerKm: Number(booking.rentalRatePerKm),
+          waitingRatePerMinute: Number(booking.rentalWaitingRatePerMinute),
+        },
+      );
+      const pointsRedeemed = Number(booking.titaniumPointsRedeemed);
+      const retainedPoints = Math.min(pointsRedeemed, Math.floor(fare.totalAmount * 2 + 0.000001));
+      const discountAmount = Number((retainedPoints * 0.5).toFixed(2));
+      const finalFare = Number(Math.max(0, fare.totalAmount - discountAmount).toFixed(2));
+      const refundedPoints = pointsRedeemed - retainedPoints;
+
+      if (refundedPoints > 0) {
+        const account = await transaction.titaniumAccount.findFirst({
+          where: { userId: booking.customerId },
+        });
+        if (!account) {
+          throw new AppError(500, 'TITANIUM_ACCOUNT_MISSING', 'The Titanium Points account could not be found.');
+        }
+        const restored = await transaction.titaniumAccount.update({
+          where: { id: account.id },
+          data: { balance: { increment: refundedPoints } },
+        });
+        await transaction.titaniumTransaction.create({
+          data: {
+            titaniumAccountId: account.id,
+            userId: booking.customerId,
+            type: 'REFUND',
+            amount: refundedPoints,
+            description: 'Unused Titanium Points refunded after rental fare finalization.',
+            balanceAfter: restored.balance,
+          },
+        });
+      }
+
+      await transaction.booking.update({
+        where: { id: bookingId },
+        data: {
+          rentalActualDistanceMeters: actualDistanceMeters,
+          rentalTollsAmount: tollsAmount,
+          rentalParkingAmount: parkingAmount,
+          rentalFareFinalizedAt: now,
+          titaniumPointsRedeemed: retainedPoints,
+          titaniumDiscountAmount: discountAmount,
+        },
+      });
+      await transaction.fareEstimate.update({
+        where: { bookingId },
+        data: {
+          distanceMeters: actualDistanceMeters,
+          baseFare: 0,
+          distanceFare: fare.distanceAmount,
+          timeFare: fare.waitingAmount,
+          totalAmount: finalFare,
+          breakdowns: {
+            deleteMany: {},
+            create: [
+              { label: `Rental distance · ₹${fare.ratePerKm.toFixed(2)}/km`, amount: fare.distanceAmount, type: 'DISTANCE' },
+              { label: `Accepted waiting · ${waitingSeconds} seconds`, amount: fare.waitingAmount, type: 'WAITING' },
+              ...(tollsAmount > 0 ? [{ label: 'Tolls at actuals', amount: fare.tollsAmount, type: 'TOLL' }] : []),
+              ...(parkingAmount > 0 ? [{ label: 'Parking at actuals', amount: fare.parkingAmount, type: 'PARKING' }] : []),
+              ...(discountAmount > 0
+                ? [{ label: `${retainedPoints} - Titanium points discount`, amount: -discountAmount, type: 'DISCOUNT' }]
+                : []),
+            ],
+          },
+        },
+      });
+      const payment = await transaction.paymentRecord.updateMany({
+        where: { bookingId, status: 'PENDING', paymentMode: 'CASH' },
+        data: { amount: finalFare },
+      });
+      if (payment.count !== 1) {
+        throw new AppError(409, 'RENTAL_PAYMENT_UNAVAILABLE', 'The rental payment cannot be updated in its current state.');
+      }
+      await transaction.notification.create({
+        data: {
+          userId: booking.customerId,
+          title: 'Rental fare finalized',
+          body: `Actual distance and accepted waiting sessions were included. Final fare: ₹${finalFare.toFixed(2)}.`,
+          type: 'BOOKING',
+          metadata: { bookingId },
+        },
+      });
+
+      const updated = await transaction.booking.findFirst({
+        where: { id: bookingId, driverId: userId },
+        include: rideInclude,
+      });
+      if (!updated) throw new Error('Finalized rental disappeared during transaction.');
+      return mapRide(updated);
+    });
+  }
   async activateAirConditioning(
     userId: string,
     bookingId: string,

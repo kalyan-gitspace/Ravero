@@ -6,6 +6,7 @@ import {
   estimateSelectedRoute,
   isSupportedRideCategory,
   loadRidePreview,
+  shouldUseRentalTariff,
   SAME_LOCATION_ERROR,
   selectShortestValidRoute,
 } from '../src/booking/ridePreview.ts';
@@ -72,6 +73,39 @@ const estimate = {
   expiresAt: '2026-11-24T10:00:00.000Z',
 };
 
+test('rental fare requests never use rental tariffs for Auto', () => {
+  assert.equal(shouldUseRentalTariff('AUTO', true), false);
+  assert.equal(shouldUseRentalTariff('CAB_ECO_AC', true), true);
+  assert.equal(shouldUseRentalTariff('CAB_ECO_AC', false), false);
+});
+
+test('all six Cab tariffs are rental-only and normal requests omit journey type', () => {
+  const cabCodes = [
+    'CAB_ECO_NON_AC',
+    'CAB_ECO_AC',
+    'CAB_PREMIUM_NON_AC',
+    'CAB_PREMIUM_AC',
+    'CAB_XL_NON_AC',
+    'CAB_XL_AC',
+  ];
+  for (const code of cabCodes) {
+    assert.equal(shouldUseRentalTariff(code, true), true);
+    assert.equal(shouldUseRentalTariff(code, false), false);
+  }
+
+  const normalRoundTripState = createRideBookingRequest(
+    'CAB_ECO_AC',
+    request.pickup,
+    request.dropoff,
+    [],
+    undefined,
+    false,
+    'ROUND_TRIP',
+  );
+  assert.equal(normalRoundTripState?.rental, undefined);
+  assert.equal(normalRoundTripState?.rentalTripType, undefined);
+});
+
 test('booking requests preserve full location details for the supported ride category', () => {
   const pickup = {
     label: 'Charminar',
@@ -103,6 +137,30 @@ test('booking requests preserve full location details for the supported ride cat
     stops,
     scheduledAt: '2026-11-25T10:00:00.000Z',
   });
+});
+
+test('rental booking requests preserve the selected one-way or round-trip mode', () => {
+  const oneWay = createRideBookingRequest(
+    'CAB_ECO_AC',
+    request.pickup,
+    request.dropoff,
+    [],
+    undefined,
+    true,
+    'ONE_WAY',
+  );
+  const roundTrip = createRideBookingRequest(
+    'CAB_ECO_AC',
+    request.pickup,
+    request.dropoff,
+    [],
+    undefined,
+    true,
+    'ROUND_TRIP',
+  );
+
+  assert.equal(oneWay?.rentalTripType, 'ONE_WAY');
+  assert.equal(roundTrip?.rentalTripType, 'ROUND_TRIP');
 });
 
 test('same locations are detected by normalized coordinates rather than address text', () => {

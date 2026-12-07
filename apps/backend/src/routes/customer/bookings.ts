@@ -30,6 +30,8 @@ const createBookingSchema = z.object({
   dropoff: locationSchema,
   stops: z.array(stopLocationSchema).max(3).default([]),
   fareRouteToken: z.string().min(1).max(2048),
+  rental: z.boolean().optional(),
+  rentalTripType: z.enum(['ONE_WAY', 'ROUND_TRIP']).optional(),
   scheduledAt: z.iso.datetime().optional(),
   titaniumPoints: z.number().int().positive().optional(),
   paymentMode: z.literal('CASH').optional(),
@@ -149,6 +151,72 @@ export function createBookingRouter(): Router {
     if (!auth) throw new AppError(401, 'AUTHENTICATION_REQUIRED', 'Authentication is required.');
     const balance = await bookingService.getTitaniumBalance(auth.userId);
     response.json({ success: true, data: { balance } });
+  });
+
+  router.post('/:bookingId/waiting-requests', async (request, response) => {
+    const auth = request.customerAuth;
+    if (!auth) throw new AppError(401, 'AUTHENTICATION_REQUIRED', 'Authentication is required.');
+    const bookingId = request.params.bookingId;
+    if (
+      typeof bookingId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId)
+    ) {
+      throw new AppError(400, 'INVALID_REQUEST_ID', 'bookingId must be a valid identifier.');
+    }
+
+    const waitingSession = await prisma.$transaction(async (transaction) => {
+      await transaction.$queryRaw`SELECT "id" FROM "bookings" WHERE "id" = ${bookingId}::uuid FOR UPDATE`;
+      const booking = await transaction.booking.findFirst({
+        where: {
+          id: bookingId,
+          customerId: auth.userId,
+          isRental: true,
+          status: 'TRIP_STARTED',
+          driverId: { not: null },
+        },
+        select: { id: true, driverId: true },
+      });
+      if (!booking?.driverId) {
+        throw new AppError(409, 'RENTAL_WAITING_UNAVAILABLE', 'A waiting request is available only during an active rental.');
+      }
+
+      const activeSession = await transaction.rentalWaitingSession.findFirst({
+        where: { bookingId, status: { in: ['REQUESTED', 'ACCEPTED'] } },
+        select: { id: true },
+      });
+      if (activeSession) {
+        throw new AppError(409, 'RENTAL_WAITING_ALREADY_ACTIVE', 'A waiting request is already in progress.');
+      }
+
+      const created = await transaction.rentalWaitingSession.create({
+        data: { bookingId, driverId: booking.driverId },
+      });
+      await transaction.notification.create({
+        data: {
+          userId: booking.driverId,
+          title: 'Customer requested waiting',
+          body: 'The rental customer is requesting a waiting session. Accept or decline in the driver app.',
+          type: 'RENTAL_WAITING',
+          metadata: { bookingId, waitingSessionId: created.id },
+        },
+      });
+      return created;
+    });
+
+    response.status(201).json({
+      success: true,
+      data: {
+        waitingSession: {
+          id: waitingSession.id,
+          status: waitingSession.status,
+          requestedAt: waitingSession.requestedAt,
+          acceptedAt: waitingSession.acceptedAt,
+          endedAt: waitingSession.endedAt,
+          durationSeconds: waitingSession.durationSeconds,
+          chargeAmount: Number(waitingSession.chargeAmount),
+        },
+      },
+    });
   });
 
   router.get('/:bookingId', async (request, response) => {

@@ -12,6 +12,8 @@ export interface CreateBookingInput {
   dropoff: BookingLocationInput;
   stops: BookingLocationInput[];
   fareRouteToken: string;
+  rental?: boolean;
+  rentalTripType?: 'ONE_WAY' | 'ROUND_TRIP';
   scheduledAt?: Date;
   titaniumPoints?: number;
   paymentMode?: 'CASH';
@@ -42,6 +44,10 @@ export interface FareEstimate {
   expiresAt: string;
   titaniumPointsRedeemed?: number;
   titaniumDiscountAmount?: number;
+  rental?: boolean;
+  rentalTripType?: 'ONE_WAY' | 'ROUND_TRIP';
+  rentalRatePerKm?: number;
+  waitingRatePerMinute?: number;
 }
 
 export interface BookingRecord {
@@ -57,8 +63,21 @@ export interface BookingRecord {
   paymentStatus: string;
   titaniumPointsRedeemed: number;
   titaniumDiscountAmount: number;
+  rental: boolean;
+  rentalTripType: 'ONE_WAY' | 'ROUND_TRIP';
+  waitingSessions: RentalWaitingSessionRecord[];
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface RentalWaitingSessionRecord {
+  id: string;
+  status: string;
+  requestedAt: Date;
+  acceptedAt: Date | null;
+  endedAt: Date | null;
+  durationSeconds: number;
+  chargeAmount: number;
 }
 
 export interface ServiceTypeRecord {

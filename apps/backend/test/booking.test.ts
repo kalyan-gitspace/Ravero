@@ -7,6 +7,7 @@ import {
   calculateCabFare,
   calculateCabFareAfterAcActivation,
 } from '../src/booking/fare.js';
+import { calculateRentalFare, rentalTariffs } from '../src/booking/rentalFare.js';
 import {
   createFareRouteToken,
   FARE_ROUTE_QUOTE_TTL_MS,
@@ -151,6 +152,9 @@ class InMemoryBookingRepository implements BookingRepository {
       paymentStatus: 'PENDING',
       titaniumPointsRedeemed: fareEstimate.titaniumPointsRedeemed ?? 0,
       titaniumDiscountAmount: fareEstimate.titaniumDiscountAmount ?? 0,
+      rental: request.rental ?? false,
+      rentalTripType: request.rentalTripType ?? 'ONE_WAY',
+      waitingSessions: [],
       createdAt: now,
       updatedAt: now,
     };
@@ -193,6 +197,53 @@ function createHarness() {
   };
   return { repository, service, request, routeQuoteSecret, now };
 }
+
+test('rental tariffs use the configured cab rate and only explicitly accepted waiting duration', () => {
+  const expectedRates = {
+    CAB_ECO_NON_AC: [26, 2],
+    CAB_ECO_AC: [28, 2],
+    CAB_PREMIUM_NON_AC: [28, 2.5],
+    CAB_PREMIUM_AC: [30, 2.5],
+    CAB_XL_NON_AC: [33, 3],
+    CAB_XL_AC: [35, 3],
+  } as const;
+
+  for (const [code, [rate, waitingRate]] of Object.entries(expectedRates)) {
+    assert.equal(rentalTariffs[code as keyof typeof rentalTariffs].ratePaisePerKm / 100, rate);
+    assert.equal(
+      rentalTariffs[code as keyof typeof rentalTariffs].waitingPaisePerMinute / 100,
+      waitingRate,
+    );
+    assert.equal(
+      calculateRentalFare(30_000, code as keyof typeof rentalTariffs).totalAmount,
+      rate * 30,
+    );
+  }
+
+  assert.equal(calculateRentalFare(30_000, 'CAB_ECO_AC', 1_800).totalAmount, 900);
+  assert.equal(calculateRentalFare(30_000, 'CAB_ECO_AC').totalAmount, 840);
+  assert.equal(calculateRentalFare(30_000, 'CAB_ECO_AC', 0).waitingAmount, 0);
+  assert.equal(
+    calculateRentalFare(30_000, 'CAB_ECO_AC', 0, 27.5, 10).totalAmount,
+    877.5,
+  );
+});
+
+test('round-trip rental estimates charge the estimated outbound and return distance', async () => {
+  const { service, request } = createHarness();
+  const estimate = await service.estimate('customer-1', {
+    ...request,
+    serviceTypeCode: 'CAB_ECO_AC',
+    rental: true,
+    rentalTripType: 'ROUND_TRIP',
+  });
+
+  assert.equal(estimate.distanceMeters, 27_000);
+  assert.equal(estimate.estimatedDurationSeconds, 4_800);
+  assert.equal(estimate.distanceAmount, 756);
+  assert.equal(estimate.totalAmount, 756);
+  assert.equal(estimate.rentalTripType, 'ROUND_TRIP');
+});
 
 test('approved progressive Auto fares match all required distance boundaries', async () => {
   const { service, request, routeQuoteSecret, now } = createHarness();

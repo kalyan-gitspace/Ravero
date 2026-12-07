@@ -398,7 +398,7 @@ export default function HomeScreen() {
         <View style={styles.section}>
           <TitaniumCard
             balance={titaniumBalance}
-            onPress={() => router.push('/(tabs)/rewards')}
+            onPress={() => router.push('/titanium-points')}
           />
         </View>
         <Text style={styles.footerNote}>

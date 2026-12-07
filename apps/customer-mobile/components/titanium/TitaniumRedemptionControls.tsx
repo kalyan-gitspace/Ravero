@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Check, Sparkles } from 'lucide-react-native';
 import { colors, radii, spacing } from '@ravero/design-tokens';
@@ -9,7 +9,7 @@ interface TitaniumRedemptionControlsProps {
   balanceError?: string | null;
   appliedPoints: number;
   variant: 'dialog' | 'wallet';
-  onConfirm: (points: number) => void;
+  onConfirm: (points: number) => number | void | Promise<number | void>;
   onCancel: () => void;
   onRemove: () => void;
 }
@@ -29,6 +29,10 @@ export function TitaniumRedemptionControls({
   const [customPoints, setCustomPoints] = useState(
     appliedPoints > 0 ? String(appliedPoints) : '',
   );
+  const [showExistingDiscountWarning, setShowExistingDiscountWarning] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const confirmationInFlight = useRef(false);
   const isWallet = variant === 'wallet';
 
   const points = pointsMode === 'all'
@@ -46,8 +50,10 @@ export function TitaniumRedemptionControls({
   const confirmDisabled =
     availablePoints === null ||
     balanceError !== null ||
+    appliedPoints > 0 ||
+    confirming ||
     (pointsMode === 'all'
-      ? availablePoints <= 0
+      ? !Number.isSafeInteger(points) || points <= 0
       : pointsMode !== 'custom' ||
         !Number.isSafeInteger(points) ||
         points <= 0 ||
@@ -59,11 +65,13 @@ export function TitaniumRedemptionControls({
   };
 
   const handleCancel = () => {
+    setShowExistingDiscountWarning(false);
     resetDraft();
     onCancel();
   };
 
   const handleRemove = () => {
+    setShowExistingDiscountWarning(false);
     setPointsMode(null);
     setCustomPoints('');
     onRemove();
@@ -93,6 +101,12 @@ export function TitaniumRedemptionControls({
         accessibilityRole="checkbox"
         accessibilityState={{ checked: pointsMode === 'all' }}
         onPress={() => {
+          setConfirmError(null);
+          if (appliedPoints > 0) {
+            setShowExistingDiscountWarning(true);
+            return;
+          }
+          setShowExistingDiscountWarning(false);
           setPointsMode((current) => current === 'all' ? null : 'all');
           setCustomPoints('');
         }}
@@ -108,6 +122,8 @@ export function TitaniumRedemptionControls({
       <Pressable
         accessibilityRole="button"
         onPress={() => {
+          setConfirmError(null);
+          setShowExistingDiscountWarning(false);
           if (pointsMode !== 'custom') {
             setCustomPoints('');
             setPointsMode('custom');
@@ -121,10 +137,15 @@ export function TitaniumRedemptionControls({
         accessibilityLabel="Custom Titanium Points"
         keyboardType="number-pad"
         editable={pointsMode !== 'all'}
-        onFocus={() => setPointsMode('custom')}
+        onFocus={() => {
+          setConfirmError(null);
+          setShowExistingDiscountWarning(appliedPoints > 0);
+          setPointsMode('custom');
+        }}
         value={customPoints}
         onChangeText={(value) => {
           if (!/^\d*$/.test(value)) return;
+          setConfirmError(null);
           setPointsMode('custom');
           setCustomPoints(value);
         }}
@@ -138,6 +159,14 @@ export function TitaniumRedemptionControls({
         <Text style={styles.warning}>
           You cannot enter more points than your available balance.
         </Text>
+      ) : null}
+      {appliedPoints > 0 && showExistingDiscountWarning ? (
+        <Text style={styles.warning}>
+          Remove the existing discount before applying a different amount.
+        </Text>
+      ) : null}
+      {confirmError ? (
+        <Text accessibilityRole="alert" style={styles.warning}>{confirmError}</Text>
       ) : null}
       {points > 0 ? (
         <Text style={styles.conversion}>
@@ -159,15 +188,36 @@ export function TitaniumRedemptionControls({
         </Pressable>
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ disabled: confirmDisabled }}
           disabled={confirmDisabled}
           onPress={() => {
-            onConfirm(points);
-            setPointsMode('custom');
-            setCustomPoints(String(points));
+            if (confirmationInFlight.current || confirmDisabled) return;
+            confirmationInFlight.current = true;
+            setConfirming(true);
+            setConfirmError(null);
+            void Promise.resolve()
+              .then(() => onConfirm(points))
+              .then((applied) => {
+                const confirmedPoints =
+                  typeof applied === 'number' && Number.isSafeInteger(applied) && applied > 0
+                    ? applied
+                    : points;
+                setPointsMode('custom');
+                setCustomPoints(String(confirmedPoints));
+              })
+              .catch((error: unknown) => {
+                setConfirmError(
+                  error instanceof Error ? error.message : 'Could not apply Titanium Points.',
+                );
+              })
+              .finally(() => {
+                confirmationInFlight.current = false;
+                setConfirming(false);
+              });
           }}
           style={[styles.confirmButton, confirmDisabled && styles.confirmDisabled]}
         >
-          <Text style={styles.confirmText}>Confirm</Text>
+          <Text style={styles.confirmText}>{confirming ? 'Applying…' : 'Confirm'}</Text>
         </Pressable>
       </View>
     </View>

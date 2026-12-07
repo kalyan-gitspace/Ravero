@@ -78,6 +78,7 @@ class DriverApiClient {
       color: string;
       plateNumber: string;
       registrationNumber: string;
+      serviceTypeCode?: string;
     };
   }): Promise<DriverProfile> {
     return (
@@ -143,6 +144,29 @@ class DriverApiClient {
       await this.request<{ ride: DriverRide }>(
         `/api/v1/driver/rides/${encodeURIComponent(bookingId)}/status`,
         { method: 'PATCH', body: JSON.stringify({ status }) },
+      )
+    ).ride;
+  }
+
+  async respondToRentalWaiting(
+    bookingId: string,
+    waitingSessionId: string,
+    action: 'ACCEPT' | 'DECLINE' | 'RESUME',
+  ): Promise<void> {
+    await this.request(
+      `/api/v1/driver/rides/${encodeURIComponent(bookingId)}/waiting-sessions/${encodeURIComponent(waitingSessionId)}`,
+      { method: 'PATCH', body: JSON.stringify({ action }) },
+    );
+  }
+
+  async finalizeRentalFare(
+    bookingId: string,
+    input: { actualDistanceMeters: number; tollsAmount: number; parkingAmount: number },
+  ): Promise<DriverRide> {
+    return (
+      await this.request<{ ride: DriverRide }>(
+        `/api/v1/driver/rides/${encodeURIComponent(bookingId)}/rental-fare`,
+        { method: 'POST', body: JSON.stringify(input) },
       )
     ).ride;
   }

@@ -9,6 +9,7 @@ import type {
   DriverRepository,
   DriverRideRecord,
   DriverRideRequest,
+  RentalWaitingAction,
 } from './types.js';
 
 export const DRIVER_MATCHING_RADIUS_KM = 5;
@@ -119,6 +120,49 @@ export class DriverService {
       throw new AppError(400, 'RIDE_STATUS_INVALID', 'The requested ride status is not supported.');
     }
     return this.repository.updateRideStatus(userId, bookingId, status, allowedFrom, this.now());
+  }
+
+  respondToRentalWaiting(
+    userId: string,
+    bookingId: string,
+    waitingSessionId: string,
+    action: RentalWaitingAction,
+  ) {
+    return this.repository.respondToRentalWaiting(
+      userId,
+      bookingId,
+      waitingSessionId,
+      action,
+      this.now(),
+    );
+  }
+
+  finalizeRentalFare(
+    userId: string,
+    bookingId: string,
+    actualDistanceMeters: number,
+    tollsAmount: number,
+    parkingAmount: number,
+  ): Promise<DriverRideRecord> {
+    if (
+      !Number.isSafeInteger(actualDistanceMeters) ||
+      actualDistanceMeters <= 0 ||
+      actualDistanceMeters > 10_000_000 ||
+      !Number.isFinite(tollsAmount) ||
+      tollsAmount < 0 ||
+      !Number.isFinite(parkingAmount) ||
+      parkingAmount < 0
+    ) {
+      throw new AppError(400, 'RENTAL_FARE_INPUT_INVALID', 'Enter a valid actual distance, toll, and parking amount.');
+    }
+    return this.repository.finalizeRentalFare(
+      userId,
+      bookingId,
+      actualDistanceMeters,
+      tollsAmount,
+      parkingAmount,
+      this.now(),
+    );
   }
 
   async activateAirConditioning(

@@ -6,6 +6,7 @@ import {
 } from '../../src/booking/rideSelection';
 
 export type PaymentMethod = 'CASH' | 'QR_CODE';
+export type RentalTripType = 'ONE_WAY' | 'ROUND_TRIP';
 
 export interface FareRouteQuote {
   token: string;
@@ -16,6 +17,8 @@ export interface FareRouteQuote {
 }
 
 interface BookingSelectionValue {
+  rentalMode: boolean;
+  rentalTripType: RentalTripType;
   selectedCategory: RideCategory;
   selectedServiceTypeCode: RideServiceTypeCode;
   titaniumPointsByServiceType: Partial<Record<RideServiceTypeCode, number>>;
@@ -23,7 +26,10 @@ interface BookingSelectionValue {
   scheduledAt: string | null;
   fareRouteQuote: FareRouteQuote | null;
   selectCategory: (category: RideCategory) => void;
+  setRentalTripType: (tripType: RentalTripType) => void;
   selectServiceType: (code: RideServiceTypeCode) => void;
+  selectRentalServiceType: (code: RideServiceTypeCode) => void;
+  exitRentalMode: () => void;
   setTitaniumPointsForServiceType: (code: RideServiceTypeCode, points: number) => void;
   setPaymentMethod: (method: PaymentMethod) => void;
   setScheduledAt: (date: string | null) => void;
@@ -35,19 +41,37 @@ const BookingSelectionContext = createContext<BookingSelectionValue | null>(null
 export function BookingSelectionProvider({ children }: { children: ReactNode }) {
   const [selectedServiceTypeCode, setSelectedServiceTypeCode] =
     useState<RideServiceTypeCode>('AUTO');
+  const [rentalMode, setRentalMode] = useState(false);
+  const [rentalTripType, setRentalTripType] = useState<RentalTripType>('ONE_WAY');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [scheduledAt, setScheduledAt] = useState<string | null>(null);
   const [fareRouteQuote, setFareRouteQuote] = useState<FareRouteQuote | null>(null);
   const [titaniumPointsByServiceType, setTitaniumPointsByServiceType] =
     useState<Partial<Record<RideServiceTypeCode, number>>>({});
-  const selectedCategory = getRideCategoryForServiceType(selectedServiceTypeCode);
+  const selectedCategory = rentalMode
+    ? 'Rentals'
+    : getRideCategoryForServiceType(selectedServiceTypeCode);
 
   const selectCategory = useCallback((category: RideCategory) => {
+    setRentalMode(category === 'Rentals');
     setSelectedServiceTypeCode(defaultServiceTypeByCategory[category]);
   }, []);
 
   const selectServiceType = useCallback((code: RideServiceTypeCode) => {
+    setRentalMode(false);
     setSelectedServiceTypeCode(code);
+  }, []);
+
+  const selectRentalServiceType = useCallback((code: RideServiceTypeCode) => {
+    if (!code.startsWith('CAB_')) {
+      throw new Error('Rental bookings require one of the six Cab categories.');
+    }
+    setRentalMode(true);
+    setSelectedServiceTypeCode(code);
+  }, []);
+
+  const exitRentalMode = useCallback(() => {
+    setRentalMode(false);
   }, []);
 
   const setTitaniumPointsForServiceType = useCallback(
@@ -59,6 +83,8 @@ export function BookingSelectionProvider({ children }: { children: ReactNode }) 
 
   const value = useMemo<BookingSelectionValue>(
     () => ({
+      rentalMode,
+      rentalTripType,
       selectedCategory,
       selectedServiceTypeCode,
       titaniumPointsByServiceType,
@@ -66,7 +92,10 @@ export function BookingSelectionProvider({ children }: { children: ReactNode }) 
       scheduledAt,
       fareRouteQuote,
       selectCategory,
+      setRentalTripType,
       selectServiceType,
+      selectRentalServiceType,
+      exitRentalMode,
       setTitaniumPointsForServiceType,
       setPaymentMethod,
       setScheduledAt,
@@ -74,11 +103,15 @@ export function BookingSelectionProvider({ children }: { children: ReactNode }) 
     }),
     [
       paymentMethod,
+      rentalMode,
+      rentalTripType,
       scheduledAt,
       fareRouteQuote,
       titaniumPointsByServiceType,
       selectCategory,
       selectServiceType,
+      selectRentalServiceType,
+      exitRentalMode,
       setTitaniumPointsForServiceType,
       selectedCategory,
       selectedServiceTypeCode,

@@ -12,6 +12,7 @@ import { useTitaniumBalance } from '../components/titanium/TitaniumBalanceContex
 import { ApiError, customerApi } from '../src/api/client';
 import type { BookingEstimate } from '../src/api/types';
 import { createRideBookingRequest, selectShortestValidRoute } from '../src/booking/ridePreview';
+import { validateScheduleDateTime } from '../src/booking/schedule';
 
 const weekdays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 function isSameDay(first: Date, second: Date): boolean {
@@ -42,6 +43,9 @@ export default function ScheduleRideScreen() {
     paymentMethod,
     scheduledAt,
     fareRouteQuote,
+    titaniumPointsByServiceType,
+    rentalMode,
+    rentalTripType,
     setScheduledAt,
   } = useBookingSelection();
   const { refreshBalance } = useTitaniumBalance();
@@ -69,14 +73,13 @@ export default function ScheduleRideScreen() {
     () => hasSavedDate ? String(savedDate.getHours() % 12 || 12).padStart(2, '0') : '',
   );
   const [minutesInput, setMinutesInput] = useState(
-    () => hasSavedDate ? String(savedDate.getMinutes()).padStart(2, '0') : '',
+    () => hasSavedDate ? String(savedDate.getMinutes()).padStart(2, '0') : '00',
   );
   const [meridiem, setMeridiem] = useState<'AM' | 'PM' | null>(
     () => hasSavedDate ? (savedDate.getHours() >= 12 ? 'PM' : 'AM') : null,
   );
   const [error, setError] = useState<string | null>(null);
   const today = new Date();
-  const currentTimestamp = today.getTime();
   const todayAtMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const calendarDays = useMemo(() => {
     const firstWeekday = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1).getDay();
@@ -91,39 +94,37 @@ export default function ScheduleRideScreen() {
     setVisibleMonth((current) => new Date(current.getFullYear(), current.getMonth() + amount, 1));
   };
 
-  const isTimeInFuture = (date: Date, time: string) => {
-    const [hours, minutes] = time.split(':').map(Number);
-    const scheduled = new Date(date.getFullYear(), date.getMonth(), date.getDate(), hours, minutes);
-    return scheduled.getTime() > currentTimestamp;
-  };
+  const scheduleValidation = validateScheduleDateTime(
+    selectedDate,
+    hoursInput,
+    minutesInput,
+    meridiem,
+  );
+  const validScheduledDate = scheduleValidation.scheduledDate;
+  const scheduleWarning = scheduleValidation.reason === 'past-date'
+    ? 'Please select a future date. Past dates cannot be scheduled.'
+    : scheduleValidation.reason === 'past-time'
+      ? 'Selected time has already passed. Please choose a future time.'
+      : null;
 
   const submitScheduledRide = async () => {
-    const hours = Number(hoursInput);
-    const minutes = Number(minutesInput);
-    if (
-      !selectedDate ||
-      !/^(0[1-9]|1[0-2])$/.test(hoursInput) ||
-      !/^[0-5][0-9]$/.test(minutesInput) ||
-      !meridiem
-    ) {
-      setError('Choose a valid date, hours, minutes and AM/PM.');
-      return;
-    }
-    const hour24 = meridiem === 'PM'
-      ? (hours % 12) + 12
-      : (hours % 12);
-    const time = `${String(hour24).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
-    if (!isTimeInFuture(selectedDate, time)) {
-      setError('Choose a future date and time.');
-      return;
-    }
-    const scheduledDate = new Date(
-      selectedDate.getFullYear(),
-      selectedDate.getMonth(),
-      selectedDate.getDate(),
-      hour24,
-      minutes,
+    const validation = validateScheduleDateTime(
+      selectedDate,
+      hoursInput,
+      minutesInput,
+      meridiem,
     );
+    if (!validation.scheduledDate) {
+      setError(
+        validation.reason === 'past-date'
+          ? 'Please select a future date. Past dates cannot be scheduled.'
+          : validation.reason === 'past-time'
+            ? 'Selected time has already passed. Please choose a future time.'
+            : 'Choose a valid future date and time.',
+      );
+      return;
+    }
+    const scheduledDate = validation.scheduledDate;
     const value = scheduledDate.toISOString();
     setScheduledAt(value);
     if (!pickup || !drop) {
@@ -149,8 +150,15 @@ export default function ScheduleRideScreen() {
             })()
           : [],
         value,
+        rentalMode,
+        rentalTripType,
       );
       if (!request) throw new Error('This ride category is not available.');
+      const titaniumPoints = titaniumPointsByServiceType[selectedServiceTypeCode] ?? 0;
+      const bookingRequest = {
+        ...request,
+        ...(titaniumPoints > 0 ? { titaniumPoints, paymentMode: 'CASH' as const } : {}),
+      };
       const getFreshRouteToken = async () => {
         const routes = await customerApi.computeRoute(
           { latitude: pickup.latitude, longitude: pickup.longitude },
@@ -175,13 +183,13 @@ export default function ScheduleRideScreen() {
       let routeToken = reusableRouteToken ?? await getFreshRouteToken();
       let estimate: BookingEstimate;
       try {
-        estimate = await customerApi.estimateBooking(request, routeToken);
+        estimate = await customerApi.estimateBooking(bookingRequest, routeToken);
       } catch (estimateError) {
         if (!canReuseQuote || !(estimateError instanceof ApiError) || estimateError.code !== 'FARE_ROUTE_QUOTE_EXPIRED') {
           throw estimateError;
         }
         routeToken = await getFreshRouteToken();
-        estimate = await customerApi.estimateBooking(request, routeToken);
+        estimate = await customerApi.estimateBooking(bookingRequest, routeToken);
       }
       if (!Number.isFinite(estimate.totalAmount) || estimate.totalAmount < 0) {
         throw new Error('Could not validate the scheduled ride fare.');
@@ -199,13 +207,13 @@ export default function ScheduleRideScreen() {
         });
         return;
       }
-      const requestFingerprint = JSON.stringify(request);
+      const requestFingerprint = JSON.stringify(bookingRequest);
       if (idempotencyRequest.current !== requestFingerprint) {
         idempotencyRequest.current = requestFingerprint;
         idempotencyKey.current = `scheduled-${Date.now()}-${Math.random().toString(36).slice(2, 14)}`;
       }
       if (!idempotencyKey.current) throw new Error('Could not prepare the scheduled ride request.');
-      await customerApi.createBooking(request, routeToken, idempotencyKey.current);
+      await customerApi.createBooking(bookingRequest, routeToken, idempotencyKey.current);
       idempotencyKey.current = null;
       idempotencyRequest.current = null;
       void refreshBalance().catch((balanceError: unknown) => {
@@ -248,10 +256,6 @@ export default function ScheduleRideScreen() {
               <Pressable
                 accessibilityLabel="Previous month"
                 accessibilityRole="button"
-                disabled={
-                  visibleMonth.getFullYear() === today.getFullYear() &&
-                  visibleMonth.getMonth() === today.getMonth()
-                }
                 onPress={() => changeMonth(-1)}
                 style={styles.monthButton}
               >
@@ -274,15 +278,14 @@ export default function ScheduleRideScreen() {
             {calendarDays.map((day, index) => {
               if (day === null) return <View key={`empty-${index}`} style={styles.dayCell} />;
               const date = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), day);
-              const disabled = date < todayAtMidnight;
+              const pastDate = date < todayAtMidnight;
               const selected = Boolean(selectedDate && isSameDay(selectedDate, date));
               const isToday = isSameDay(todayAtMidnight, date);
               return (
                 <Pressable
                   accessibilityLabel={date.toLocaleDateString()}
                   accessibilityRole="button"
-                  accessibilityState={{ disabled, selected }}
-                  disabled={disabled}
+                  accessibilityState={{ selected }}
                   key={day}
                   onPress={() => {
                     setSelectedDate(date);
@@ -293,14 +296,14 @@ export default function ScheduleRideScreen() {
                     styles.dayButton,
                     selected && styles.daySelected,
                     isToday && !selected && styles.dayToday,
-                    disabled && styles.dayDisabled,
+                    pastDate && styles.dayDisabled,
                   ]}
                 >
                   <Text
                     style={[
                       styles.dayText,
                       selected && styles.dayTextSelected,
-                      disabled && styles.dayTextDisabled,
+                      pastDate && styles.dayTextDisabled,
                     ]}
                   >
                     {day}
@@ -388,14 +391,18 @@ export default function ScheduleRideScreen() {
             Selected: {selectedDate.toLocaleDateString()} at {hoursInput}:{minutesInput} {meridiem}
           </Text>
         ) : null}
-        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+        {scheduleWarning || error ? (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {scheduleWarning ?? error}
+          </Text>
+        ) : null}
         <Pressable
           accessibilityRole="button"
-          disabled={submitting || !selectedDate || !hoursInput || !minutesInput || !meridiem}
+          disabled={submitting || !validScheduledDate}
           onPress={() => void submitScheduledRide()}
           style={[
             styles.button,
-            (submitting || !selectedDate || !hoursInput || !minutesInput || !meridiem) && styles.buttonDisabled,
+            (submitting || !validScheduledDate) && styles.buttonDisabled,
           ]}
         >
           {submitting
