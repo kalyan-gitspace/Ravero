@@ -7,6 +7,9 @@ export interface CustomerProfile {
   gender?: string | null;
   status: string;
   isPhoneVerified: boolean;
+  preferredLanguage?: 'en' | 'hi' | 'te';
+  preciseLocationEnabled?: boolean;
+  referralCode?: string | null;
 }
 
 export interface AuthTokenResponse {

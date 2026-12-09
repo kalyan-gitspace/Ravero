@@ -1,5 +1,5 @@
-import { HelpCircle, Mail, MessageSquare, PhoneCall } from 'lucide-react-native';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Bot, HelpCircle, Mail, MessageSquare, PhoneCall } from 'lucide-react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../components/Icon';
@@ -7,8 +7,8 @@ import { PageHeader } from '../components/PageHeader';
 
 const faqs = [
   {
-    q: 'How does the RAVERO pilot work?',
-    a: 'RAVERO is currently piloting ride bookings with verified drivers in Hyderabad. All rides are paid directly with cash.',
+    q: 'How does RAVERO work?',
+    a: 'RAVERO helps customers book auto-rickshaw and cab rides by selecting pickup and destination locations, choosing an available vehicle category and viewing the fare before booking.',
   },
   {
     q: 'How do I change my registered phone number?',
@@ -29,16 +29,30 @@ export default function HelpScreen() {
     <SafeAreaView edges={['top']} style={styles.screen}>
       <PageHeader subtitle="Customer support & FAQs" title="Help & Support" />
       <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.contactRow}>
-          <View style={styles.contactCard}>
+        <View style={styles.contactGrid}>
+          <Pressable
+            accessibilityRole="link"
+            onPress={() => void Linking.openURL('mailto:support@ravero.in')}
+            style={styles.contactCard}
+          >
             <Icon color={colors.black} icon={Mail} size={22} />
             <Text style={styles.contactTitle}>Email us</Text>
             <Text style={styles.contactValue}>support@ravero.in</Text>
-          </View>
-          <View style={styles.contactCard}>
-            <Icon color={colors.black} icon={PhoneCall} size={22} />
+          </Pressable>
+          <View style={[styles.contactCard, styles.disabledCard]}>
+            <Icon color={colors.textSecondary} icon={PhoneCall} size={22} />
             <Text style={styles.contactTitle}>Call support</Text>
-            <Text style={styles.contactValue}>1800-RAVERO</Text>
+            <Text style={styles.comingSoon}>Coming Soon</Text>
+          </View>
+          <View style={[styles.contactCard, styles.disabledCard]}>
+            <Icon color={colors.textSecondary} icon={MessageSquare} size={22} />
+            <Text style={styles.contactTitle}>Chat support</Text>
+            <Text style={styles.comingSoon}>Coming Soon</Text>
+          </View>
+          <View style={[styles.contactCard, styles.disabledCard]}>
+            <Icon color={colors.textSecondary} icon={Bot} size={22} />
+            <Text style={styles.contactTitle}>AI support</Text>
+            <Text style={styles.comingSoon}>Coming Soon</Text>
           </View>
         </View>
 
@@ -55,12 +69,6 @@ export default function HelpScreen() {
           ))}
         </View>
 
-        <View style={styles.placeholderBanner}>
-          <Icon color={colors.textSecondary} icon={MessageSquare} size={20} />
-          <Text style={styles.placeholderText}>
-            Development placeholder: Live 24/7 customer chat support is under active integration.
-          </Text>
-        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -75,12 +83,14 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.lg,
   },
-  contactRow: {
+  contactGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.md,
   },
   contactCard: {
-    flex: 1,
+    width: '47%',
+    minHeight: 96,
     padding: spacing.md,
     borderWidth: 1,
     borderColor: colors.border,
@@ -88,6 +98,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.greyLight,
     alignItems: 'center',
     gap: spacing.xs,
+  },
+  disabledCard: {
+    opacity: 0.62,
+  },
+  comingSoon: {
+    color: colors.textSecondary,
+    fontSize: 10,
+    fontWeight: '700',
   },
   contactTitle: {
     marginTop: spacing.xs,

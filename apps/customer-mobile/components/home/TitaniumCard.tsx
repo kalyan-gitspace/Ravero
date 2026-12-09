@@ -40,6 +40,7 @@ export function TitaniumCard({ onPress, balance }: TitaniumCardProps) {
 const styles = StyleSheet.create({
   card: {
     padding: spacing.lg,
+    paddingTop: spacing.md,
     borderRadius: radii.lg,
     backgroundColor: colors.black,
   },
@@ -65,7 +66,7 @@ const styles = StyleSheet.create({
     letterSpacing: 1.5,
   },
   title: {
-    marginTop: spacing.lg,
+    marginTop: spacing.md,
     color: colors.white,
     fontSize: 21,
     fontWeight: '600',

@@ -2,10 +2,6 @@ import {
   Bell,
   ArrowDownUp,
   ChevronRight,
-  Clock3,
-  Heart,
-  Plus,
-  UsersRound,
   X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -30,7 +26,6 @@ import type {
   RecentLocationReference,
 } from '../../src/location/types';
 import { getRecentLocations } from '../../src/location/recentLocations';
-import { QuickActionCard } from '../../components/home/QuickActionCard';
 import { RecentPlaceRow } from '../../components/home/RecentPlaceRow';
 import { ServiceCategoryGrid } from '../../components/home/ServiceCategoryGrid';
 import { useBookingSelection } from '../../components/booking/BookingSelectionContext';
@@ -39,13 +34,6 @@ import { SectionHeading } from '../../components/home/SectionHeading';
 import { TitaniumCard } from '../../components/home/TitaniumCard';
 import { useTitaniumBalance } from '../../components/titanium/TitaniumBalanceContext';
 import { getGreetingForTime } from '../../src/utils/greeting';
-
-const quickActions = [
-  { label: 'Multiple stops', icon: Plus, route: '/multi-stops' },
-  { label: 'Schedule ride', icon: Clock3, route: '/schedule' },
-  { label: 'Family booking', icon: UsersRound, route: '/family' },
-  { label: 'Favourite places', icon: Heart, route: '/favourites' },
-] as const;
 
 function parseRouteParams(
   stopsParam: string | string[] | undefined,
@@ -342,32 +330,6 @@ export default function HomeScreen() {
         ) : null}
 
         <View style={styles.section}>
-          <SectionHeading title="Make it yours" />
-          <View style={styles.quickGrid}>
-            {quickActions.map((action) => (
-              <QuickActionCard
-                icon={action.icon}
-                key={action.label}
-                label={action.label}
-                onPress={() =>
-                  router.push({
-                    pathname: action.route,
-                    params: {
-                      category: selectedCategory,
-                      ...(drop ? { destination: drop.label } : {}),
-                      ...(stops.length > 0
-                        ? { stops: JSON.stringify(stops.map((stop) => stop.address)) }
-                        : {}),
-                      ...(scheduledAt ? { scheduledAt } : {}),
-                    },
-                  })
-                }
-              />
-            ))}
-          </View>
-        </View>
-
-        <View style={styles.section}>
           <SectionHeading
             action="See all"
             onAction={() => router.push('/favourites')}
@@ -401,9 +363,6 @@ export default function HomeScreen() {
             onPress={() => router.push('/titanium-points')}
           />
         </View>
-        <Text style={styles.footerNote}>
-          Ride requests are offered to eligible nearby Auto drivers. This development preview does not process online payments.
-        </Text>
       </ScrollView>
 
     </View>

@@ -73,11 +73,18 @@ class CustomerApiClient {
     return result.customer;
   }
 
+  async getReferralCode(): Promise<string> {
+    const result = await this.request<{ referralCode: string }>('/api/v1/customer/referral-code');
+    return result.referralCode;
+  }
+
   async updateProfile(data: {
     fullName?: string;
     email?: string | null;
     profileImageUrl?: string | null;
     gender?: string | null;
+    preferredLanguage?: 'en' | 'hi' | 'te';
+    preciseLocationEnabled?: boolean;
   }): Promise<CustomerProfile> {
     const result = await this.request<{ customer: CustomerProfile }>('/api/v1/customer/profile', {
       method: 'PATCH',

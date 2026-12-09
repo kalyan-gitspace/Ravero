@@ -55,13 +55,6 @@ function parseBookingInput(value: z.infer<typeof createBookingSchema>): CreateBo
 
 export function createBookingRouter(): Router {
   const router = createRouter();
-  router.use((_request, _response, next) => {
-    if (env.NODE_ENV !== 'development') {
-      next(new AppError(503, 'BOOKING_DEVELOPMENT_ONLY', 'Booking requests are not enabled outside local development.'));
-      return;
-    }
-    next();
-  });
   router.use(requireCustomer(customerAuthService));
 
   router.post(

@@ -133,6 +133,9 @@ model CustomerProfile {
   profileImageUrl String?   @db.VarChar(512)
   dateOfBirth     DateTime?
   gender          String?   @db.VarChar(32)
+  preferredLanguage String @default("en") @db.VarChar(8)
+  preciseLocationEnabled Boolean @default(false)
+  referralCode    String?   @unique @db.VarChar(24)
   emergencyName   String?   @db.VarChar(100)
   emergencyPhone  String?   @db.VarChar(20)
   createdAt       DateTime  @default(now())

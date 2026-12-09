@@ -27,6 +27,8 @@ import type { LocationTarget, RecentLocationReference } from '../src/location/ty
 import { getRecentLocations, saveRecentLocation } from '../src/location/recentLocations';
 import { RIDE_CATEGORIES } from '../src/booking/rideSelection';
 
+const reverseGeocodeCache = new Map<string, SelectedLocation>();
+
 function hasValidCoordinates(location: SelectedLocation | null): location is SelectedLocation {
   return Boolean(
     location &&
@@ -232,10 +234,25 @@ export default function LocationSearchScreen() {
       ]).finally(() => {
         if (timeout) clearTimeout(timeout);
       });
-      const location = await customerApi.reverseGeocode(
-        position.coords.latitude,
-        position.coords.longitude,
-      );
+      const coordinateKey = `${position.coords.latitude.toFixed(5)},${position.coords.longitude.toFixed(5)}`;
+      let location = reverseGeocodeCache.get(coordinateKey);
+      if (!location) {
+        try {
+          location = await customerApi.reverseGeocode(
+            position.coords.latitude,
+            position.coords.longitude,
+          );
+        } catch {
+          location = {
+            label: 'Unable to determine address',
+            address: '',
+            placeId: `coords-${position.coords.latitude.toFixed(6)}-${position.coords.longitude.toFixed(6)}`,
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+          };
+        }
+        reverseGeocodeCache.set(coordinateKey, location);
+      }
       await completeSelection(location, query.trim());
     } catch (error) {
       setMessage(getErrorMessage(error));

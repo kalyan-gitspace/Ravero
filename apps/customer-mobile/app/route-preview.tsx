@@ -217,21 +217,21 @@ const rideProducts: RideProduct[] = [
     code: 'TRANSPORT',
     category: 'Transport',
     name: 'Transport',
-    detail: 'Tariff setup pending',
+    detail: 'Coming Soon',
     image: require('../assets/category-transport.jpeg'),
   },
   {
     code: 'MACHINERY',
     category: 'Machinery',
     name: 'Machinery',
-    detail: 'Tariff setup pending',
+    detail: 'Coming Soon',
     image: require('../assets/category-machinery.png'),
   },
   {
     code: 'OUTSTATION',
     category: 'Outstation',
     name: 'Outstation',
-    detail: 'Tariff setup pending',
+    detail: 'Coming Soon',
     image: require('../assets/category-outstation.png'),
   },
 ];
@@ -925,7 +925,7 @@ export function RoutePreviewScreen() {
         if (!baseRequest) {
           return {
             code: product.code,
-            error: 'Tariff setup pending for this ride category.',
+            error: 'This ride category is Coming Soon.',
           };
         }
         const points = titaniumPointsByServiceType[product.code] ?? 0;
@@ -1570,7 +1570,7 @@ export function RoutePreviewScreen() {
                         ? productError
                           ? 'Estimate unavailable'
                           : 'Calculating…'
-                        : 'Tariff setup pending';
+                        : 'Coming Soon';
                     return (
                       <View
                         key={product.code}
@@ -1645,7 +1645,7 @@ export function RoutePreviewScreen() {
                             <Text style={styles.productDetail}>
                               {rentalSelectionOnly && productEstimate?.rental
                                 ? `₹${productEstimate.rentalRatePerKm?.toFixed(2)}/km · ₹${productEstimate.waitingRatePerMinute?.toFixed(2)}/min waiting${(productEstimate.titaniumDiscountAmount ?? 0) > 0 ? ` · Ti Points −${money(productEstimate.titaniumDiscountAmount ?? 0)}` : ''}`
-                                : supported ? product.detail : 'Tariff setup pending'}
+                                : supported ? product.detail : 'Coming Soon'}
                             </Text>
                           </View>
                           <View style={styles.productPrice}>

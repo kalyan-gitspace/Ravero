@@ -8,6 +8,9 @@ export interface CustomerAuthUser {
   lastName: string | null;
   profileImageUrl: string | null;
   gender: string | null;
+  preferredLanguage: string;
+  preciseLocationEnabled: boolean;
+  referralCode: string | null;
 }
 
 export interface OtpChallengeRecord {
@@ -62,6 +65,8 @@ export interface CustomerProfileUpdate {
   email?: string | null;
   profileImageUrl?: string | null;
   gender?: string | null;
+  preferredLanguage?: 'en' | 'hi' | 'te';
+  preciseLocationEnabled?: boolean;
 }
 
 export type CustomerSessionResult =

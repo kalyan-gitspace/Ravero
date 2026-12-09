@@ -8,13 +8,12 @@ import {
   LogOut,
   Pencil,
   Settings,
-  ShieldCheck,
-  UserCog,
+  TicketCheck,
   Wallet,
 } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../../components/Icon';
@@ -27,6 +26,7 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const [loggingOut, setLoggingOut] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -55,8 +55,13 @@ export default function ProfileScreen() {
     }
   };
 
+  const confirmLogout = () => {
+    setLogoutConfirmOpen(true);
+  };
+
   return (
-    <ScrollView
+    <View style={styles.screen}>
+      <ScrollView
       contentContainerStyle={[styles.content, { paddingBottom: 112 + insets.bottom }]}
       showsVerticalScrollIndicator={false}
     >
@@ -146,19 +151,18 @@ export default function ProfileScreen() {
           <Text style={styles.quickButtonSubtitle}>Notifications & alerts</Text>
         </Pressable>
 
-        <Pressable
-          accessibilityHint="Account security and privacy settings"
-          accessibilityLabel="Security"
+        <View
           accessibilityRole="button"
-          onPress={() => router.push('/security')}
-          style={({ pressed }) => [styles.quickButton, pressed && styles.pressed]}
+          accessibilityState={{ disabled: true }}
+          style={[styles.quickButton, styles.disabledQuickButton]}
         >
           <View style={styles.quickIconWrap}>
-            <Icon color={colors.black} icon={ShieldCheck} size={22} />
+            <Icon color={colors.textSecondary} icon={TicketCheck} size={22} />
           </View>
-          <Text style={styles.quickButtonTitle}>Security</Text>
-          <Text style={styles.quickButtonSubtitle}>Privacy & login safety</Text>
-        </Pressable>
+          <Text style={styles.quickButtonTitle}>E-vouchers</Text>
+          <Text style={styles.quickButtonSubtitle}>Buy E-vouchers & coupons</Text>
+          <Text style={styles.comingSoon}>Coming Soon</Text>
+        </View>
       </View>
 
       {/* Additional Profile Options */}
@@ -194,21 +198,6 @@ export default function ProfileScreen() {
           <Icon color={colors.textSecondary} icon={ChevronRight} size={18} />
         </Pressable>
 
-        <View style={styles.divider} />
-
-        <Pressable
-          accessibilityHint="Manage your account data and privacy"
-          accessibilityLabel="Account Management"
-          accessibilityRole="button"
-          onPress={() => router.push('/account-management')}
-          style={({ pressed }) => [styles.optionRow, pressed && styles.pressed]}
-        >
-          <View style={styles.optionIconWrap}>
-            <Icon color={colors.black} icon={UserCog} size={19} />
-          </View>
-          <Text style={styles.optionText}>Account Management</Text>
-          <Icon color={colors.textSecondary} icon={ChevronRight} size={18} />
-        </Pressable>
       </View>
 
       {/* Logout Button */}
@@ -216,21 +205,56 @@ export default function ProfileScreen() {
         accessibilityLabel="Log out"
         accessibilityRole="button"
         disabled={loggingOut}
-        onPress={() => void signOut()}
+        onPress={confirmLogout}
         style={({ pressed }) => [
           styles.logoutButton,
           loggingOut && styles.disabled,
           pressed && styles.pressed,
         ]}
       >
-        <Icon icon={LogOut} size={18} />
+        <Icon color={colors.white} icon={LogOut} size={18} />
         <Text style={styles.logoutText}>{loggingOut ? 'Signing out…' : 'Log out'}</Text>
       </Pressable>
     </ScrollView>
+      <Modal
+        transparent
+        animationType="fade"
+        visible={logoutConfirmOpen}
+        onRequestClose={() => setLogoutConfirmOpen(false)}
+      >
+        <View style={styles.logoutModalBackdrop}>
+          <View style={styles.logoutModal}>
+            <Text style={styles.logoutModalTitle}>Are you sure you want to logout?</Text>
+            <View style={styles.logoutModalActions}>
+              <Pressable
+                onPress={() => setLogoutConfirmOpen(false)}
+                style={styles.logoutStayButton}
+              >
+                <Text style={styles.logoutStayText}>No, stay in</Text>
+              </Pressable>
+              <Pressable
+                disabled={loggingOut}
+                onPress={() => {
+                  setLogoutConfirmOpen(false);
+                  void signOut();
+                }}
+                style={styles.logoutConfirmButton}
+              >
+                <Text style={styles.logoutConfirmText}>Yes, Logout</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: colors.white,
+  },
   content: {
     padding: spacing.lg,
     paddingTop: spacing.xl,
@@ -343,6 +367,16 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 15,
   },
+  disabledQuickButton: {
+    backgroundColor: colors.greyLight,
+    opacity: 0.72,
+  },
+  comingSoon: {
+    marginTop: 2,
+    color: colors.textSecondary,
+    fontSize: 10,
+    fontWeight: '700',
+  },
   optionsList: {
     borderWidth: 1,
     borderColor: colors.border,
@@ -381,13 +415,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.sm,
     marginTop: spacing.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderWidth: 0,
     borderRadius: radii.md,
-    backgroundColor: colors.white,
+    backgroundColor: '#B42318',
   },
   logoutText: {
-    color: colors.black,
+    color: colors.white,
     fontSize: 14,
     fontWeight: '600',
   },
@@ -401,5 +434,56 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.7,
+  },
+  logoutModalBackdrop: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.lg,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  logoutModal: {
+    width: '100%',
+    maxWidth: 360,
+    padding: spacing.lg,
+    borderRadius: radii.lg,
+    backgroundColor: colors.white,
+  },
+  logoutModalTitle: {
+    color: colors.black,
+    fontSize: 18,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  logoutModalActions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.lg,
+  },
+  logoutStayButton: {
+    flex: 1,
+    minHeight: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.md,
+    backgroundColor: '#258A36',
+  },
+  logoutStayText: {
+    color: colors.white,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  logoutConfirmButton: {
+    flex: 1,
+    minHeight: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.md,
+    backgroundColor: '#B42318',
+  },
+  logoutConfirmText: {
+    color: colors.white,
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

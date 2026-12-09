@@ -1,18 +1,40 @@
-import { Copy, Gift, Share2, Users } from 'lucide-react-native';
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Copy, Gift, Share2 } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
+import { Clipboard, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../components/Icon';
 import { PageHeader } from '../components/PageHeader';
+import { customerApi } from '../src/api/client';
 
 export default function ReferScreen() {
   const [copied, setCopied] = useState(false);
-  const referralCode = 'RAVERO-HYD';
+  const [referralCode, setReferralCode] = useState('RAVERO-GUEST');
+
+  useEffect(() => {
+    let active = true;
+    void customerApi.getReferralCode()
+      .then((code) => {
+        if (active) setReferralCode(code);
+      })
+      .catch(() => {
+        if (active) setReferralCode('Unavailable');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const copyCode = () => {
+    Clipboard.setString(referralCode);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const shareCode = () => {
+    void Share.share({
+      message: `Join me on RAVERO! Book convenient auto and cab rides through the RAVERO app.\n\nMy referral code: ${referralCode}`,
+    });
   };
 
   return (
@@ -38,14 +60,7 @@ export default function ReferScreen() {
           </Pressable>
         </View>
 
-        <View style={styles.disclaimerBox}>
-          <Icon color={colors.textSecondary} icon={Users} size={20} />
-          <Text style={styles.disclaimerText}>
-            Development placeholder: Referral rewards, promo coupons, and rider perks will be introduced after the pilot stage.
-          </Text>
-        </View>
-
-        <Pressable onPress={copyCode} style={styles.shareButton}>
+        <Pressable onPress={shareCode} style={styles.shareButton}>
           <Icon color={colors.white} icon={Share2} size={18} />
           <Text style={styles.shareButtonText}>Share Referral Code</Text>
         </Pressable>

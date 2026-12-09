@@ -48,14 +48,13 @@ body {
   }
 }
 
-#customer-tab-bar-glass {
-  background-color: rgba(255, 255, 255, 0.01) !important;
-  -webkit-backdrop-filter: blur(12px) saturate(150%) !important;
-  backdrop-filter: blur(12px) saturate(150%) !important;
-}
-
 #customer-tab-bar-positioner {
   z-index: 20;
+  background: transparent !important;
+  background-color: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
 }
 
 #ride-back-control,
@@ -180,4 +179,19 @@ body {
     inset 0 1px 1px rgba(255, 255, 255, 0.95),
     inset 0 -1px 1px rgba(60, 64, 67, 0.18),
     0 1px 2px rgba(35, 38, 42, 0.2) !important;
+}
+
+#customer-tab-bar-container {
+  background: rgba(255, 255, 255, 0.025) !important;
+
+  /* Visible rounded outline on both light and dark backgrounds */
+  border: 1px solid rgba(120, 120, 120, 0.38) !important;
+  border-radius: 40px !important;
+
+  /* Subtle background blur */
+  -webkit-backdrop-filter: blur(2.5px);
+  backdrop-filter: blur(2.5px);
+
+  box-shadow: none !important;
+  overflow: hidden;
 }

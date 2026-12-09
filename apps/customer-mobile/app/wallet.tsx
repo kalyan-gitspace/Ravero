@@ -1,5 +1,5 @@
-import { Wallet, AlertCircle } from 'lucide-react-native';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Wallet } from 'lucide-react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../components/Icon';
@@ -16,20 +16,15 @@ export default function WalletScreen() {
           </View>
           <Text style={styles.balanceLabel}>Available balance</Text>
           <Text style={styles.balanceValue}>₹ 0.00</Text>
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>Pilot Stage · Cash Only</Text>
-          </View>
-        </View>
-
-        <View style={styles.noticeBox}>
-          <Icon color={colors.textSecondary} icon={AlertCircle} size={20} />
-          <View style={styles.noticeCopy}>
-            <Text style={styles.noticeTitle}>Development placeholder</Text>
-            <Text style={styles.noticeText}>
-              RAVERO E-wallet is currently in development. In-app digital wallet transactions and top-ups
-              will be activated in a subsequent production release. All pilot bookings are settled via cash.
-            </Text>
-          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: true }}
+            disabled
+            style={styles.addCashButton}
+          >
+            <Text style={styles.addCashText}>Add Cash</Text>
+            <Text style={styles.comingSoon}>Coming Soon</Text>
+          </Pressable>
         </View>
 
         <Text style={styles.sectionTitle}>Recent transactions</Text>
@@ -80,40 +75,26 @@ const styles = StyleSheet.create({
     fontSize: 32,
     fontWeight: '700',
   },
-  badge: {
+  addCashButton: {
+    width: '72%',
+    minHeight: 44,
     marginTop: spacing.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: radii.pill,
-    backgroundColor: colors.black,
-  },
-  badgeText: {
-    color: colors.white,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  noticeBox: {
     flexDirection: 'row',
-    gap: spacing.md,
-    padding: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
     borderRadius: radii.md,
-    backgroundColor: colors.white,
+    backgroundColor: '#D7D7D7',
   },
-  noticeCopy: {
-    flex: 1,
-  },
-  noticeTitle: {
-    color: colors.black,
+  addCashText: {
+    color: '#777777',
     fontSize: 13,
     fontWeight: '600',
-    marginBottom: 4,
   },
-  noticeText: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    lineHeight: 18,
+  comingSoon: {
+    color: '#777777',
+    fontSize: 10,
+    fontWeight: '700',
   },
   sectionTitle: {
     color: colors.black,

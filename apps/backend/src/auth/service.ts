@@ -35,6 +35,9 @@ export interface CustomerProfileResponse {
   gender: string | null;
   status: string;
   isPhoneVerified: boolean;
+  preferredLanguage: 'en' | 'hi' | 'te';
+  preciseLocationEnabled: boolean;
+  referralCode: string | null;
 }
 
 export interface AuthTokenResponse {
@@ -53,6 +56,9 @@ function toCustomerResponse(user: CustomerAuthUser): CustomerProfileResponse {
     email: user.email,
     profileImageUrl: user.profileImageUrl,
     gender: user.gender ?? null,
+    preferredLanguage: (['en', 'hi', 'te'].includes(user.preferredLanguage) ? user.preferredLanguage : 'en') as 'en' | 'hi' | 'te',
+    preciseLocationEnabled: user.preciseLocationEnabled,
+    referralCode: user.referralCode,
     status: user.status,
     isPhoneVerified: user.isPhoneVerified,
   };
@@ -265,6 +271,8 @@ export class CustomerAuthService {
       email?: string | null;
       profileImageUrl?: string | null;
       gender?: string | null;
+      preferredLanguage?: 'en' | 'hi' | 'te';
+      preciseLocationEnabled?: boolean;
     },
   ): Promise<CustomerProfileResponse> {
     const profileUpdate: {
@@ -273,6 +281,8 @@ export class CustomerAuthService {
       email?: string | null;
       profileImageUrl?: string | null;
       gender?: string | null;
+      preferredLanguage?: 'en' | 'hi' | 'te';
+      preciseLocationEnabled?: boolean;
     } = {};
     if (data.fullName !== undefined) {
       const [firstName, ...remainingName] = data.fullName.trim().split(/\s+/);
@@ -282,6 +292,8 @@ export class CustomerAuthService {
     if (data.email !== undefined) profileUpdate.email = data.email;
     if (data.profileImageUrl !== undefined) profileUpdate.profileImageUrl = data.profileImageUrl;
     if (data.gender !== undefined) profileUpdate.gender = data.gender;
+    if (data.preferredLanguage !== undefined) profileUpdate.preferredLanguage = data.preferredLanguage;
+    if (data.preciseLocationEnabled !== undefined) profileUpdate.preciseLocationEnabled = data.preciseLocationEnabled;
 
     try {
       const user = await this.repository.updateCustomerProfile(userId, profileUpdate);

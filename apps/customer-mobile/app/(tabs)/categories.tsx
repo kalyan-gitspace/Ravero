@@ -1,23 +1,118 @@
-import { CarFront, Clock3, Truck } from 'lucide-react-native';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import * as Location from 'expo-location';
+import { ArrowDownUp, Crosshair, X } from 'lucide-react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
+import { useBookingSelection } from '../../components/booking/BookingSelectionContext';
+import { useLocationSelection } from '../../components/location/LocationSelectionContext';
 import { Icon } from '../../components/Icon';
+import { customerApi } from '../../src/api/client';
+import type { SelectedLocation } from '../../src/api/types';
 
 const categories = [
-  { title: 'Auto', detail: 'Three-wheeler rides', icon: Truck },
-  { title: 'Cab', detail: 'Four-wheeler rides', icon: CarFront },
-  { title: 'Rentals', detail: 'Tariff setup pending', icon: Clock3 },
-  { title: 'Schedule', detail: 'Choose a future ride time', icon: Clock3 },
-  { title: 'Transport', detail: 'Tariff setup pending', icon: Truck },
-  { title: 'Machinery', detail: 'Tariff setup pending', icon: Truck },
-  { title: 'Outstation', detail: 'Tariff setup pending', icon: CarFront },
+  { title: 'Auto', detail: 'Three-wheeler rides', code: 'AUTO', category: 'Auto', image: require('../../assets/category-auto.jpeg') },
+  { title: 'Ravero-Eco Non AC', detail: 'Cab · Non AC', code: 'CAB_ECO_NON_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
+  { title: 'Ravero-Eco AC', detail: 'Cab · AC', code: 'CAB_ECO_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
+  { title: 'Premium Non AC', detail: 'Cab · Premium · Non AC', code: 'CAB_PREMIUM_NON_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
+  { title: 'Premium AC', detail: 'Cab · Premium · AC', code: 'CAB_PREMIUM_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
+  { title: 'Ravero-XL Non AC', detail: 'Cab · Extra space · Non AC', code: 'CAB_XL_NON_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
+  { title: 'Ravero-XL AC', detail: 'Cab · Extra space · AC', code: 'CAB_XL_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
+  { title: 'Rentals', detail: 'Choose from six Cab rental types', code: 'RENTALS', category: 'Rentals', image: require('../../assets/category-rentals.jpeg') },
+  { title: 'Schedule', detail: 'Choose a future date and time', code: 'SCHEDULE', category: 'Schedule', image: require('../../assets/category-schedule.jpeg') },
+  { title: 'Transport', detail: 'Commercial transport', code: 'TRANSPORT', category: 'Transport', image: require('../../assets/category-transport.jpeg') },
+  { title: 'Machinery', detail: 'Specialised vehicle service', code: 'MACHINERY', category: 'Machinery', image: require('../../assets/category-machinery.png') },
+  { title: 'Outstation', detail: 'Intercity travel', code: 'OUTSTATION', category: 'Outstation', image: require('../../assets/category-outstation.png') },
 ] as const;
 
 export default function CategoriesScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { selectCategory, selectServiceType, selectRentalServiceType } = useBookingSelection();
+  const { pickup, drop, selectLocation, swapLocations } = useLocationSelection();
+  const [locationSheetOpen, setLocationSheetOpen] = useState(false);
+  const [sheetCategoryParam, setSheetCategoryParam] = useState('Auto');
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
+
+  const openLocationSearch = (target: 'pickup' | 'drop') => {
+    router.push({
+      pathname: '/location-search',
+      params: {
+        target,
+        category: sheetCategoryParam,
+        returnTo: 'category-location',
+      },
+    });
+  };
+
+  const selectCategoryFromCard = (category: typeof categories[number]) => {
+    if (category.category === 'Rentals') {
+      selectRentalServiceType('CAB_ECO_NON_AC');
+      setSheetCategoryParam('Rentals');
+    } else if (category.category === 'Cab') {
+      selectServiceType(category.code);
+      setSheetCategoryParam(category.code);
+    } else {
+      selectCategory(category.category);
+      if (category.category === 'Schedule') selectServiceType('SCHEDULE');
+      if (category.category === 'Transport') selectServiceType('TRANSPORT');
+      if (category.category === 'Machinery') selectServiceType('MACHINERY');
+      if (category.category === 'Outstation') selectServiceType('OUTSTATION');
+      setSheetCategoryParam(category.category);
+    }
+    setLocationSheetOpen(true);
+  };
+
+  const resolveCurrentLocation = async () => {
+    setLocating(true);
+    setLocationError(null);
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (!permission.granted) {
+        setLocationError(
+          permission.canAskAgain
+            ? 'Allow location access or search manually.'
+            : 'Location access is disabled. Enable it in device settings or search manually.',
+        );
+        return;
+      }
+      const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      let resolved: SelectedLocation;
+      try {
+        resolved = await customerApi.reverseGeocode(
+          position.coords.latitude,
+          position.coords.longitude,
+        );
+      } catch {
+        resolved = {
+          label: 'Unable to determine address',
+          address: '',
+          placeId: `coords-${position.coords.latitude.toFixed(6)}-${position.coords.longitude.toFixed(6)}`,
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        };
+      }
+      selectLocation('pickup', resolved);
+    } catch {
+      setLocationError('Could not determine your location. Search manually instead.');
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  const continueToRoute = () => {
+    if (!pickup || !drop) {
+      setLocationError('Select both pickup and destination to continue.');
+      return;
+    }
+    setLocationSheetOpen(false);
+    router.push({
+      pathname: '/route-preview',
+      params: { category: sheetCategoryParam },
+    });
+  };
 
   return (
     <ScrollView
@@ -25,22 +120,15 @@ export default function CategoriesScreen() {
       showsVerticalScrollIndicator={false}
     >
       <Text style={styles.title}>Categories</Text>
-      <Text style={styles.description}>Explore ride types available in the RAVERO preview.</Text>
+      <Text style={styles.description}>Explore ride types available in the RAVERO categories.</Text>
       {categories.map((category) => (
         <Pressable
           accessibilityRole="button"
           key={category.title}
-          onPress={() =>
-            router.push({
-              pathname: '/(tabs)',
-              params: { category: category.title },
-            })
-          }
+          onPress={() => selectCategoryFromCard(category)}
           style={({ pressed }) => [styles.card, pressed && styles.pressed]}
         >
-          <View style={styles.icon}>
-            <Icon icon={category.icon} size={22} />
-          </View>
+          <Image resizeMode="cover" source={category.image} style={styles.icon} />
           <View style={styles.copy}>
             <Text style={styles.name}>{category.title}</Text>
             <Text style={styles.detail}>{category.detail}</Text>
@@ -48,6 +136,69 @@ export default function CategoriesScreen() {
         </Pressable>
       ))}
       <Text style={styles.note}>Availability and eligibility are subject to confirmation.</Text>
+      <Modal
+        animationType="slide"
+        transparent
+        visible={locationSheetOpen}
+        onRequestClose={() => setLocationSheetOpen(false)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <View style={[styles.locationSheet, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Enter your ride locations</Text>
+              <Pressable accessibilityLabel="Close location picker" onPress={() => setLocationSheetOpen(false)} style={styles.sheetClose}>
+                <Icon icon={X} size={18} />
+              </Pressable>
+            </View>
+
+            <View style={styles.locationFields}>
+              <View style={styles.markerColumn}>
+                <View style={styles.pickupMarker} />
+                <View style={styles.locationDashes} />
+                <View style={styles.dropMarker} />
+              </View>
+              <View style={styles.locationFieldColumn}>
+                <Pressable onPress={() => openLocationSearch('pickup')} style={styles.locationField}>
+                  <Text style={styles.fieldLabel}>PICKUP</Text>
+                  <Text numberOfLines={1} style={styles.fieldValue}>
+                    {pickup?.label ?? 'Choose pickup'}
+                    {pickup?.address ? ` · ${pickup.address}` : ''}
+                  </Text>
+                </Pressable>
+                <Pressable onPress={() => openLocationSearch('drop')} style={styles.locationField}>
+                  <Text style={styles.fieldLabel}>DROP</Text>
+                  <Text numberOfLines={1} style={styles.fieldValue}>
+                    {drop?.label ?? 'Where to?'}
+                    {drop?.address ? ` · ${drop.address}` : ''}
+                  </Text>
+                </Pressable>
+              </View>
+              <Pressable
+                accessibilityLabel="Swap pickup and destination"
+                disabled={!pickup || !drop}
+                onPress={swapLocations}
+                style={styles.swapButton}
+              >
+                <Icon icon={ArrowDownUp} size={17} />
+              </Pressable>
+            </View>
+
+            <Pressable disabled={locating} onPress={() => void resolveCurrentLocation()} style={styles.currentButton}>
+              {locating ? <ActivityIndicator size="small" color={colors.black} /> : <Icon icon={Crosshair} size={18} />}
+              <Text style={styles.currentText}>{locating ? 'Resolving address…' : 'Current location'}</Text>
+            </Pressable>
+            {locationError ? <Text accessibilityRole="alert" style={styles.locationError}>{locationError}</Text> : null}
+            <Pressable
+              accessibilityRole="button"
+              disabled={!pickup || !drop}
+              onPress={continueToRoute}
+              style={[styles.continueButton, (!pickup || !drop) && styles.continueDisabled]}
+            >
+              <Text style={styles.continueText}>Continue</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
@@ -110,5 +261,133 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontSize: 12,
     lineHeight: 18,
+  },
+  sheetBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.32)',
+  },
+  locationSheet: {
+    paddingTop: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    backgroundColor: colors.white,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.md,
+  },
+  sheetTitle: {
+    color: colors.black,
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  sheetClose: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 17,
+    backgroundColor: colors.greyLight,
+  },
+  locationFields: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    padding: spacing.sm,
+  },
+  markerColumn: {
+    width: 20,
+    height: 118,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickupMarker: {
+    width: 9,
+    height: 9,
+    borderWidth: 2,
+    borderColor: colors.black,
+    borderRadius: 5,
+  },
+  locationDashes: {
+    width: 1,
+    height: 36,
+    borderLeftWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#B8B8B8',
+  },
+  dropMarker: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: colors.black,
+  },
+  locationFieldColumn: {
+    flex: 1,
+  },
+  locationField: {
+    minHeight: 58,
+    justifyContent: 'center',
+  },
+  fieldLabel: {
+    color: colors.textSecondary,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  fieldValue: {
+    marginTop: 3,
+    color: colors.black,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  swapButton: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 18,
+  },
+  currentButton: {
+    minHeight: 46,
+    marginTop: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    borderRadius: radii.md,
+    backgroundColor: colors.greyLight,
+  },
+  currentText: {
+    color: colors.black,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  locationError: {
+    marginTop: spacing.sm,
+    color: '#B42318',
+    fontSize: 12,
+  },
+  continueButton: {
+    minHeight: 48,
+    marginTop: spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.md,
+    backgroundColor: colors.black,
+  },
+  continueDisabled: {
+    backgroundColor: '#CFCFCF',
+  },
+  continueText: {
+    color: colors.white,
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

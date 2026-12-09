@@ -42,6 +42,8 @@ export const updateCustomerProfileSchema = z
     email: emailSchema.nullable().optional(),
     profileImageUrl: profileImageSchema.nullable().optional(),
     gender: z.enum(['Male', 'Female', 'Others']).nullable().optional(),
+    preferredLanguage: z.enum(['en', 'hi', 'te']).optional(),
+    preciseLocationEnabled: z.boolean().optional(),
   })
   .refine((value) => Object.keys(value).length > 0, 'At least one profile field must be provided.');
 

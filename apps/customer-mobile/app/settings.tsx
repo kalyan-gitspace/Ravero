@@ -1,14 +1,50 @@
-import { Bell, Globe, MapPin, Moon } from 'lucide-react-native';
+import { Bell, Globe, MapPin } from 'lucide-react-native';
 import { useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import * as Location from 'expo-location';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../components/Icon';
 import { PageHeader } from '../components/PageHeader';
+import { useCustomerAuth } from '../components/auth/AuthProvider';
 
 export default function SettingsScreen() {
+  const { customer, updateProfile } = useCustomerAuth();
   const [notifications, setNotifications] = useState(true);
-  const [locationServices, setLocationServices] = useState(true);
+  const [locationServices, setLocationServices] = useState(
+    customer?.preciseLocationEnabled ?? false,
+  );
+  const [language, setLanguage] = useState<'English' | 'Hindi' | 'Telugu'>(
+    customer?.preferredLanguage === 'hi'
+      ? 'Hindi'
+      : customer?.preferredLanguage === 'te'
+        ? 'Telugu'
+        : 'English',
+  );
+  const [languageOpen, setLanguageOpen] = useState(false);
+
+
+  const setPreciseLocation = async (enabled: boolean) => {
+    if (!enabled) {
+      setLocationServices(false);
+      void updateProfile({ preciseLocationEnabled: false }).catch(() => undefined);
+      return;
+    }
+    const permission = await Location.requestForegroundPermissionsAsync();
+    if (!permission.granted) {
+      setLocationServices(false);
+      void updateProfile({ preciseLocationEnabled: false }).catch(() => undefined);
+      Alert.alert(
+        'Enable Precise Location',
+        permission.canAskAgain
+          ? 'Location access is needed for accurate pickup points. You can continue using manual search.'
+          : 'Location access is disabled. Enable RAVERO location access in device settings.',
+      );
+      return;
+    }
+    setLocationServices(true);
+    void updateProfile({ preciseLocationEnabled: true }).catch(() => undefined);
+  };
 
   return (
     <SafeAreaView edges={['top']} style={styles.screen}>
@@ -42,33 +78,50 @@ export default function SettingsScreen() {
               thumbColor={colors.white}
               trackColor={{ false: colors.border, true: colors.black }}
               value={locationServices}
-              onValueChange={setLocationServices}
+              onValueChange={(enabled) => void setPreciseLocation(enabled)}
             />
           </View>
 
           <View style={styles.divider} />
 
-          <View style={styles.row}>
+          <Pressable accessibilityRole="button" onPress={() => setLanguageOpen(true)} style={styles.row}>
             <Icon color={colors.textSecondary} icon={Globe} size={20} />
             <View style={styles.rowCopy}>
               <Text style={styles.rowTitle}>Language</Text>
-              <Text style={styles.rowSubtitle}>English (India)</Text>
+              <Text style={styles.rowSubtitle}>{language}</Text>
             </View>
-          </View>
-
-          <View style={styles.divider} />
-
-          <View style={styles.row}>
-            <Icon color={colors.textSecondary} icon={Moon} size={20} />
-            <View style={styles.rowCopy}>
-              <Text style={styles.rowTitle}>Theme</Text>
-              <Text style={styles.rowSubtitle}>Light (RAVERO Classic)</Text>
-            </View>
-          </View>
+          </Pressable>
         </View>
-
-        <Text style={styles.versionText}>RAVERO Customer v0.1.0 · Hyderabad Pilot</Text>
+        <Text style={styles.versionText}>RAVERO Customer v0.1.0</Text>
       </ScrollView>
+      <Modal
+        transparent
+        visible={languageOpen}
+        animationType="fade"
+        onRequestClose={() => setLanguageOpen(false)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setLanguageOpen(false)}>
+          <Pressable style={styles.languageCard} onPress={() => undefined}>
+            <Text style={styles.languageTitle}>Choose language</Text>
+            {(['English', 'Hindi', 'Telugu'] as const).map((option) => (
+              <Pressable
+                key={option}
+                onPress={() => {
+                  setLanguage(option);
+                  void updateProfile({
+                    preferredLanguage: option === 'Hindi' ? 'hi' : option === 'Telugu' ? 'te' : 'en',
+                  }).catch(() => undefined);
+                  setLanguageOpen(false);
+                }}
+                style={styles.languageOption}
+              >
+                <Text style={styles.languageText}>{option}</Text>
+                {language === option ? <Text style={styles.selectedText}>Selected</Text> : null}
+              </Pressable>
+            ))}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -122,5 +175,39 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontSize: 12,
     marginTop: spacing.md,
+  },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  languageCard: {
+    padding: spacing.lg,
+    borderTopLeftRadius: radii.lg,
+    borderTopRightRadius: radii.lg,
+    backgroundColor: colors.white,
+  },
+  languageTitle: {
+    marginBottom: spacing.md,
+    color: colors.black,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  languageOption: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  languageText: {
+    color: colors.black,
+    fontSize: 15,
+  },
+  selectedText: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
   },
 });

@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import * as Location from 'expo-location';
+import * as SecureStore from 'expo-secure-store';
 import { ApiError, customerApi } from '../../src/api/client';
 import type { CustomerProfile, SendOtpResponse } from '../../src/api/types';
 
@@ -18,6 +20,8 @@ interface AuthContextValue {
     email?: string | null;
     gender?: string | null;
     profileImageUrl?: string | null;
+    preferredLanguage?: 'en' | 'hi' | 'te';
+    preciseLocationEnabled?: boolean;
   }): Promise<CustomerProfile>;
   sendPhoneChangeOtp(newPhone: string): Promise<SendOtpResponse>;
   verifyPhoneChange(newPhone: string, otp: string): Promise<CustomerProfile>;
@@ -67,6 +71,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => customerApi.setSessionExpiredHandler(null);
   }, []);
+
+  useEffect(() => {
+    if (status !== 'authenticated') return;
+    void (async () => {
+      try {
+        const requested = await SecureStore.getItemAsync('ravero.location.permission.requested');
+        if (requested === 'true') return;
+        const current = await Location.getForegroundPermissionsAsync();
+        if (current.status === 'undetermined' || current.status === 'denied') {
+          await Location.requestForegroundPermissionsAsync();
+        }
+        await SecureStore.setItemAsync('ravero.location.permission.requested', 'true');
+      } catch (error) {
+        console.warn('Could not complete the location permission check.', error);
+      }
+    })();
+  }, [status]);
 
   const requestOtp = useCallback(async (phone: string) => {
     const result = await customerApi.sendOtp(phone);

@@ -1,4 +1,4 @@
-import { AlertTriangle, Download, Trash2 } from 'lucide-react-native';
+import { Download, Trash2 } from 'lucide-react-native';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
@@ -69,12 +69,6 @@ export default function AccountManagementScreen() {
           </Pressable>
         </View>
 
-        <View style={styles.warningBox}>
-          <Icon color={colors.textSecondary} icon={AlertTriangle} size={20} />
-          <Text style={styles.warningText}>
-            Development placeholder: Formal account deletion queues and GDPR/DPDP export downloads will be connected in compliance with Indian DPDP regulations.
-          </Text>
-        </View>
       </ScrollView>
     </SafeAreaView>
   );

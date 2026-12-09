@@ -30,6 +30,9 @@ function mapCustomerUser(user: UserWithProfile): CustomerAuthUser {
     lastName: user.customerProfile?.lastName ?? null,
     profileImageUrl: user.customerProfile?.profileImageUrl ?? null,
     gender: user.customerProfile?.gender ?? null,
+    preferredLanguage: user.customerProfile?.preferredLanguage ?? 'en',
+    preciseLocationEnabled: user.customerProfile?.preciseLocationEnabled ?? false,
+    referralCode: user.customerProfile?.referralCode ?? null,
   };
 }
 
@@ -598,6 +601,8 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
       if (data.lastName !== undefined) profileUpdate.lastName = data.lastName;
       if (data.profileImageUrl !== undefined) profileUpdate.profileImageUrl = data.profileImageUrl;
       if (data.gender !== undefined) profileUpdate.gender = data.gender;
+      if (data.preferredLanguage !== undefined) profileUpdate.preferredLanguage = data.preferredLanguage;
+      if (data.preciseLocationEnabled !== undefined) profileUpdate.preciseLocationEnabled = data.preciseLocationEnabled;
       const profileCreate = {
         firstName: data.firstName ?? null,
         lastName: data.lastName ?? null,

@@ -1,15 +1,10 @@
-import type { ComponentRef, RefObject } from 'react';
+import { useEffect, useState } from 'react';
 import { CalendarDays, CircleUserRound, House, LayoutGrid } from 'lucide-react-native';
 import { usePathname, useRouter } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing } from '@ravero/design-tokens';
 import { Icon } from './Icon';
-import { LiquidGlassLayer } from './LiquidGlassLayer';
-
-interface BottomTabBarProps {
-  blurTarget: RefObject<ComponentRef<typeof View> | null>;
-}
 
 const tabs = [
   { label: 'Home', path: '/(tabs)', icon: House, selectedPath: '/' },
@@ -18,10 +13,28 @@ const tabs = [
   { label: 'Profile', path: '/(tabs)/profile', icon: CircleUserRound, selectedPath: '/profile' },
 ] as const;
 
-export function BottomTabBar({ blurTarget }: BottomTabBarProps) {
+export function BottomTabBar() {
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [movingX] = useState(() => new Animated.Value(0));
+  const selectedIndex = tabs.findIndex((tab) =>
+    tab.selectedPath === '/'
+      ? pathname === '/' || pathname === tab.path
+      : pathname === tab.selectedPath || pathname.startsWith(`${tab.selectedPath}/`),
+  );
+
+  useEffect(() => {
+    if (containerWidth <= 0 || selectedIndex < 0) return;
+    const tabWidth = containerWidth / tabs.length;
+    Animated.timing(movingX, {
+      toValue: tabWidth * selectedIndex + (tabWidth - 42) / 2 + 4,
+      duration: 360,
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+      useNativeDriver: true,
+    }).start();
+  }, [containerWidth, movingX, selectedIndex]);
 
   return (
     <View
@@ -29,9 +42,18 @@ export function BottomTabBar({ blurTarget }: BottomTabBarProps) {
       nativeID="customer-tab-bar-positioner"
       style={[styles.positioner, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}
     >
-      <View style={styles.container}>
-        <LiquidGlassLayer blurTarget={blurTarget} nativeID="customer-tab-bar-glass" />
+      <View
+        nativeID="customer-tab-bar-container"
+        onLayout={(event) => setContainerWidth(event.nativeEvent.layout.width)}
+        style={styles.container}
+      >
         <View style={styles.tabs}>
+          {containerWidth > 0 ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.movingIndicator, { transform: [{ translateX: movingX }] }]}
+            />
+          ) : null}
           {tabs.map((tab) => {
             const selected =
               tab.selectedPath === '/'
@@ -79,14 +101,9 @@ const styles = StyleSheet.create({
     minHeight: 72,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.28)',
+    borderColor: 'rgba(255,255,255,0.25)',
     borderRadius: 40,
     backgroundColor: 'transparent',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.30,
-    shadowRadius: 16,
-    elevation: 4,
   },
   tabs: {
     width: '100%',
@@ -96,6 +113,15 @@ const styles = StyleSheet.create({
     justifyContent: 'space-around',
     paddingHorizontal: spacing.xs,
     paddingVertical: spacing.xs,
+  },
+  movingIndicator: {
+    position: 'absolute',
+    top: 11,
+    left: 0,
+    width: 42,
+    height: 34,
+    borderRadius: 18,
+    backgroundColor: colors.black,
   },
   tab: {
     flex: 1,
@@ -113,7 +139,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
   },
   indicatorSelected: {
-    backgroundColor: colors.black,
+    backgroundColor: 'transparent',
   },
   label: {
     color: colors.textSecondary,

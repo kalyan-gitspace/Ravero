@@ -7,9 +7,12 @@ import {
 import { customerAuthService } from '../../auth/runtime.js';
 import type { CustomerAuthService } from '../../auth/service.js';
 import { env } from '../../config/env.js';
+import { AppError } from '../../errors/AppError.js';
 import { requireCustomer } from '../../middleware/requireCustomer.js';
 import { validateBody } from '../../middleware/validateRequest.js';
 import { bookingRouter } from './bookings.js';
+import { randomBytes } from 'node:crypto';
+import { prisma } from '../../db/client.js';
 
 function isLoopbackAddress(address: string | undefined): boolean {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
@@ -19,6 +22,40 @@ export function createCustomerRouter(authService: CustomerAuthService): Router {
   const router = createRouter();
 
   router.use('/bookings', bookingRouter);
+
+  router.get('/referral-code', requireCustomer(authService), async (request, response) => {
+    const auth = request.customerAuth;
+    if (!auth) {
+      throw new AppError(401, 'AUTHENTICATION_REQUIRED', 'Authentication is required.');
+    }
+    const profile = await prisma.customerProfile.upsert({
+      where: { userId: auth.userId },
+      create: { userId: auth.userId },
+      update: {},
+      select: { referralCode: true },
+    });
+    if (profile.referralCode) {
+      response.json({ success: true, data: { referralCode: profile.referralCode } });
+      return;
+    }
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const suffix = randomBytes(5).toString('base64url').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 8);
+      const referralCode = `RVR-${suffix.padEnd(8, 'X')}`;
+      try {
+        const updated = await prisma.customerProfile.update({
+          where: { userId: auth.userId },
+          data: { referralCode },
+          select: { referralCode: true },
+        });
+        response.json({ success: true, data: { referralCode: updated.referralCode } });
+        return;
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'P2002') throw error;
+      }
+    }
+    throw new AppError(500, 'REFERRAL_CODE_GENERATION_FAILED', 'A referral code could not be generated.');
+  });
 
   router.get('/profile', requireCustomer(authService), async (request, response) => {
     const auth = request.customerAuth;
@@ -54,6 +91,8 @@ export function createCustomerRouter(authService: CustomerAuthService): Router {
           fullName?: string;
           email?: string | null;
           profileImageUrl?: string | null;
+          preferredLanguage?: 'en' | 'hi' | 'te';
+          preciseLocationEnabled?: boolean;
           gender?: string | null;
         },
       );
