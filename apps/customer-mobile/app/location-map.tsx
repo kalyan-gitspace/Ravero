@@ -12,6 +12,7 @@ import { useBookingSelection } from '../components/booking/BookingSelectionConte
 import { customerApi } from '../src/api/client';
 import type { LocationTarget } from '../src/location/types';
 import { saveRecentLocation } from '../src/location/recentLocations';
+import { hasValidMapCoordinates, resolveMapSelection } from '../src/location/mapSelectionConfirmation';
 import { RIDE_CATEGORIES } from '../src/booking/rideSelection';
 import { LiveLocationIcon } from '../components/location/LiveLocationIcon';
 
@@ -30,10 +31,15 @@ export default function LocationMapScreen() {
     returnTo?: string;
     stops?: string;
     scheduledAt?: string;
+    rescheduleBookingId?: string;
   }>();
   const target: LocationTarget = params.target === 'drop' ? 'drop' : 'pickup';
   const { pickup, drop, selectLocation } = useLocationSelection();
-  const { selectedCategory, selectCategory } = useBookingSelection();
+  const {
+    selectedCategory,
+    selectedServiceTypeCode,
+    selectCategory,
+  } = useBookingSelection();
   const mapRef = useRef<MapView>(null);
   const [center, setCenter] = useState({ latitude: INITIAL_REGION.latitude, longitude: INITIAL_REGION.longitude });
   const [confirming, setConfirming] = useState(false);
@@ -69,32 +75,55 @@ export default function LocationMapScreen() {
     setConfirming(true);
     setMessage(null);
     try {
-      const location = await customerApi.reverseGeocode(center.latitude, center.longitude);
+      if (!hasValidMapCoordinates(center)) {
+        throw new Error('The selected map center has invalid coordinates.');
+      }
+      const geocodedLocation = await customerApi.reverseGeocode(
+        center.latitude,
+        center.longitude,
+      );
+      const confirmation = resolveMapSelection(
+        target,
+        geocodedLocation,
+        center,
+        pickup,
+        drop,
+        params.returnTo,
+      );
       try {
-        await saveRecentLocation(location);
+        await saveRecentLocation(confirmation.location);
       } catch (error) {
         console.error('Could not save the selected map location.', error);
       }
-      selectLocation(target, location);
+      selectLocation(target, confirmation.location);
       const selectedCategoryParam = typeof params.category === 'string'
         ? RIDE_CATEGORIES.find((category) => category === params.category)
         : undefined;
-      if (selectedCategoryParam) selectCategory(selectedCategoryParam);
-      const otherLocation = target === 'pickup' ? drop : pickup;
-      const hasBothLocations = Boolean(
-        otherLocation &&
-          Number.isFinite(otherLocation.latitude) &&
-          Number.isFinite(otherLocation.longitude),
-      );
-      if (params.returnTo === 'ride-selection' || !hasBothLocations) {
-        router.dismiss(2);
+      if (
+        selectedCategoryParam &&
+        selectedCategoryParam !== selectedCategory
+      ) {
+        selectCategory(selectedCategoryParam);
+      }
+      if (confirmation.destination === 'return-to-existing-flow') {
+        if (params.returnTo === 'ride-selection') {
+          router.dismissTo({ pathname: '/route-preview' });
+        } else {
+          router.dismiss(2);
+        }
       } else {
         router.dismissTo({
           pathname: '/route-preview',
           params: {
             category: selectedCategoryParam ?? selectedCategory,
+            serviceTypeCode: selectedServiceTypeCode,
             ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
-            ...(typeof params.scheduledAt === 'string' ? { scheduledAt: params.scheduledAt } : {}),
+            ...(typeof params.scheduledAt === 'string'
+              ? { scheduledAt: params.scheduledAt }
+              : {}),
+            ...(typeof params.rescheduleBookingId === 'string'
+              ? { rescheduleBookingId: params.rescheduleBookingId }
+              : {}),
           },
         });
       }

@@ -49,6 +49,8 @@ export function RouteMap({
         ref={mapRef}
         onMapReady={() => setMapReady(true)}
         provider={PROVIDER_GOOGLE}
+        showsUserLocation
+        showsMyLocationButton={false}
         style={StyleSheet.absoluteFill}
         initialRegion={{
           latitude: (origin.latitude + destination.latitude) / 2,

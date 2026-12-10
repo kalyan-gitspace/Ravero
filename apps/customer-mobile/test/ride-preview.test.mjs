@@ -11,6 +11,10 @@ import {
   selectShortestValidRoute,
 } from '../src/booking/ridePreview.ts';
 import { createMapRouteRequest } from '../src/maps/routeRequest.ts';
+import {
+  hasValidMapCoordinates,
+  resolveMapSelection,
+} from '../src/location/mapSelectionConfirmation.ts';
 
 const request = {
   serviceTypeCode: 'AUTO',
@@ -72,6 +76,127 @@ const estimate = {
   isDevelopmentEstimate: false,
   expiresAt: '2026-11-24T10:00:00.000Z',
 };
+
+test('map pickup confirmation keeps the exact map center and returns for drop selection', () => {
+  const geocodedLocation = {
+    ...request.pickup,
+    latitude: 17.3617,
+    longitude: 78.4748,
+  };
+  const center = { latitude: 17.3616123, longitude: 78.4747123 };
+  const confirmation = resolveMapSelection(
+    'pickup',
+    geocodedLocation,
+    center,
+    null,
+    null,
+  );
+
+  assert.deepEqual(confirmation.location, {
+    ...geocodedLocation,
+    ...center,
+  });
+  assert.equal(confirmation.pickup, confirmation.location);
+  assert.equal(confirmation.drop, null);
+  assert.equal(confirmation.destination, 'return-to-existing-flow');
+});
+
+test('map drop confirmation preserves pickup and opens route preview when both are valid', () => {
+  const pickup = { ...request.pickup };
+  const geocodedDrop = {
+    ...request.dropoff,
+    latitude: 17.4402,
+    longitude: 78.349,
+  };
+  const center = { latitude: 17.441234, longitude: 78.349876 };
+  const confirmation = resolveMapSelection(
+    'drop',
+    geocodedDrop,
+    center,
+    pickup,
+    null,
+  );
+
+  assert.equal(confirmation.pickup, pickup);
+  assert.deepEqual(confirmation.drop, { ...geocodedDrop, ...center });
+  assert.equal(confirmation.destination, 'open-route-preview');
+});
+
+test('map pickup replacement preserves drop and returns to an existing route preview', () => {
+  const pickup = { ...request.pickup };
+  const drop = { ...request.dropoff };
+  const confirmation = resolveMapSelection(
+    'pickup',
+    pickup,
+    { latitude: 17.38, longitude: 78.48 },
+    null,
+    drop,
+    'ride-selection',
+  );
+
+  assert.deepEqual(confirmation.pickup, {
+    ...pickup,
+    latitude: 17.38,
+    longitude: 78.48,
+  });
+  assert.equal(confirmation.drop, drop);
+  assert.equal(confirmation.destination, 'return-to-existing-flow');
+});
+
+test('invalid map coordinates cannot trigger route-preview navigation', () => {
+  const confirmation = resolveMapSelection(
+    'drop',
+    request.dropoff,
+    { latitude: 91, longitude: 78.4 },
+    request.pickup,
+    null,
+  );
+
+  assert.equal(hasValidMapCoordinates(confirmation.drop), false);
+  assert.equal(confirmation.destination, 'return-to-existing-flow');
+});
+
+test('confirming pickup then drop opens route preview and triggers route and fare calculation', async () => {
+  const pickupConfirmation = resolveMapSelection(
+    'pickup',
+    request.pickup,
+    { latitude: 17.362, longitude: 78.475 },
+    null,
+    null,
+  );
+  const dropConfirmation = resolveMapSelection(
+    'drop',
+    request.dropoff,
+    { latitude: 17.441, longitude: 78.349 },
+    pickupConfirmation.pickup,
+    pickupConfirmation.drop,
+  );
+  const calls = [];
+
+  assert.equal(pickupConfirmation.destination, 'return-to-existing-flow');
+  assert.equal(dropConfirmation.destination, 'open-route-preview');
+
+  const preview = await loadRidePreview({
+    async computeRoute(origin, destination) {
+      calls.push({ operation: 'route', origin, destination });
+      return routes;
+    },
+    async estimateBooking(input, fareRouteToken) {
+      calls.push({ operation: 'fare', input, fareRouteToken });
+      return estimate;
+    },
+  }, {
+    ...request,
+    pickup: dropConfirmation.pickup,
+    dropoff: dropConfirmation.drop,
+  });
+
+  assert.equal(preview.ok, true);
+  assert.deepEqual(calls.map(({ operation }) => operation), ['route', 'fare']);
+  assert.deepEqual(calls[0].origin, { latitude: 17.362, longitude: 78.475 });
+  assert.deepEqual(calls[0].destination, { latitude: 17.441, longitude: 78.349 });
+  assert.equal(calls[1].fareRouteToken, routes[0].fareRouteToken);
+});
 
 test('rental fare requests never use rental tariffs for Auto', () => {
   assert.equal(shouldUseRentalTariff('AUTO', true), false);
@@ -348,12 +473,17 @@ test('ride preview rejects missing or invalid coordinates before calling the API
 
 test('changing a selected location sends the updated coordinates for a new route', async () => {
   const routedEndpoints = [];
+  const fareRequests = [];
   const api = {
     async computeRoute(origin, destination) {
       routedEndpoints.push({ origin, destination });
-      return routes;
+      return [{
+        ...routes[0],
+        fareRouteToken: `${origin.latitude}:${destination.latitude}:${destination.longitude}`,
+      }];
     },
-    async estimateBooking() {
+    async estimateBooking(input, fareRouteToken) {
+      fareRequests.push({ input, fareRouteToken });
       return estimate;
     },
   };
@@ -384,6 +514,36 @@ test('changing a selected location sends the updated coordinates for a new route
       destination: { latitude: 17.4401, longitude: 78.3489 },
     },
   ]);
+  assert.deepEqual(
+    fareRequests.map(({ input, fareRouteToken }) => ({
+      pickup: {
+        latitude: input.pickup.latitude,
+        longitude: input.pickup.longitude,
+      },
+      dropoff: {
+        latitude: input.dropoff.latitude,
+        longitude: input.dropoff.longitude,
+      },
+      fareRouteToken,
+    })),
+    [
+      {
+        pickup: { latitude: 17.3616, longitude: 78.4747 },
+        dropoff: { latitude: 17.4401, longitude: 78.3489 },
+        fareRouteToken: '17.3616:17.4401:78.3489',
+      },
+      {
+        pickup: { latitude: 17.3616, longitude: 78.4747 },
+        dropoff: { latitude: 17.4435, longitude: 78.3772 },
+        fareRouteToken: '17.3616:17.4435:78.3772',
+      },
+      {
+        pickup: { latitude: 17.385, longitude: 78.4867 },
+        dropoff: { latitude: 17.4401, longitude: 78.3489 },
+        fareRouteToken: '17.385:17.4401:78.3489',
+      },
+    ],
+  );
 });
 
 test('route failures and empty routes prevent fare estimation', async () => {

@@ -13,9 +13,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../components/Icon';
 import { useLocationSelection } from '../components/location/LocationSelectionContext';
+import { useBookingSelection } from '../components/booking/BookingSelectionContext';
 import { customerApi } from '../src/api/client';
 import type { LocationTarget } from '../src/location/types';
 import { saveRecentLocation } from '../src/location/recentLocations';
+import { hasValidMapCoordinates, resolveMapSelection } from '../src/location/mapSelectionConfirmation';
+import { RIDE_CATEGORIES } from '../src/booking/rideSelection';
 import {
   loadGoogleMaps,
   type GoogleMapsLibrary,
@@ -28,14 +31,22 @@ const MAP_CONTAINER_ID = 'ravero-google-location-map';
 
 export default function LocationMapWebScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ target?: string }>();
+  const params = useLocalSearchParams<{
+    target?: string;
+    category?: string;
+    returnTo?: string;
+    stops?: string;
+    scheduledAt?: string;
+    rescheduleBookingId?: string;
+  }>();
 
   const target: LocationTarget =
     params.target === 'drop' ? 'drop' : 'pickup';
 
-  const { selectLocation } = useLocationSelection();
+  const { pickup, drop, selectLocation } = useLocationSelection();
+  const { selectedCategory, selectedServiceTypeCode, selectCategory } =
+    useBookingSelection();
 
-  const [center, setCenter] = useState(INITIAL_CENTER);
   const [confirming, setConfirming] = useState(false);
   const [locating, setLocating] = useState(false);
   const mapRef = useRef<GoogleMapInstance | null>(null);
@@ -70,25 +81,14 @@ export default function LocationMapWebScreen() {
         map = new library.Map(container, {
           center: INITIAL_CENTER,
           zoom: 13,
+          zoomControl: false,
           mapTypeControl: false,
           streetViewControl: false,
+          panControl: false,
           fullscreenControl: false,
         });
         mapRef.current = map;
         libraryRef.current = library;
-
-        map.addListener('idle', () => {
-          if (!active || !map) return;
-
-          const position = map.getCenter();
-
-          if (position) {
-            setCenter({
-              lat: position.lat(),
-              lng: position.lng(),
-            });
-          }
-        });
 
         if (active) {
           setMessage(null);
@@ -133,7 +133,6 @@ export default function LocationMapWebScreen() {
           lat: position.coords.latitude,
           lng: position.coords.longitude,
         };
-        setCenter(nextCenter);
         mapRef.current?.panTo(nextCenter);
         if (libraryRef.current) {
           userMarkerRef.current?.setMap(null);
@@ -166,14 +165,69 @@ export default function LocationMapWebScreen() {
     setMessage(null);
 
     try {
-      const location = await customerApi.reverseGeocode(
-        center.lat,
-        center.lng,
+      const mapCenter = mapRef.current?.getCenter();
+      if (!mapCenter) {
+        throw new Error('The selected map center is unavailable.');
+      }
+      const center = {
+        latitude: mapCenter.lat(),
+        longitude: mapCenter.lng(),
+      };
+      if (!hasValidMapCoordinates(center)) {
+        throw new Error('The selected map center has invalid coordinates.');
+      }
+
+      const geocodedLocation = await customerApi.reverseGeocode(
+        center.latitude,
+        center.longitude,
+      );
+      const confirmation = resolveMapSelection(
+        target,
+        geocodedLocation,
+        center,
+        pickup,
+        drop,
+        params.returnTo,
       );
 
-      await saveRecentLocation(location, 'Map location');
-      selectLocation(target, location);
-      router.dismiss(2);
+      try {
+        await saveRecentLocation(confirmation.location, 'Map location');
+      } catch (error) {
+        console.error('Could not save the selected map location to recent places.', error);
+      }
+
+      selectLocation(target, confirmation.location);
+      const selectedCategoryParam =
+        typeof params.category === 'string'
+          ? RIDE_CATEGORIES.find((category) => category === params.category)
+          : undefined;
+      if (
+        selectedCategoryParam &&
+        selectedCategoryParam !== selectedCategory
+      ) {
+        selectCategory(selectedCategoryParam);
+      }
+
+      if (confirmation.destination === 'open-route-preview') {
+        router.dismissTo({
+          pathname: '/route-preview',
+          params: {
+            category: selectedCategoryParam ?? selectedCategory,
+            serviceTypeCode: selectedServiceTypeCode,
+            ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
+            ...(typeof params.scheduledAt === 'string'
+              ? { scheduledAt: params.scheduledAt }
+              : {}),
+            ...(typeof params.rescheduleBookingId === 'string'
+              ? { rescheduleBookingId: params.rescheduleBookingId }
+              : {}),
+          },
+        });
+      } else if (params.returnTo === 'ride-selection') {
+        router.dismissTo({ pathname: '/route-preview' });
+      } else {
+        router.dismiss(2);
+      }
     } catch (error) {
       setMessage(
         error instanceof Error

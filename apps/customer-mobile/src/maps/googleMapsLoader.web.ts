@@ -144,7 +144,6 @@ export function loadGoogleMaps(
             `Google Maps library is missing: ${missing.join(', ')}`,
           );
         }
-
         if (settled) return;
 
         settled = true;

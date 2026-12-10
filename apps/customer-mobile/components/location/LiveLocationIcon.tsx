@@ -5,7 +5,11 @@ interface LiveLocationIconProps {
 }
 
 export function LiveLocationIcon({ size = 20 }: LiveLocationIconProps) {
-  const dotSize = size * 0.42;
+  const originalDotSize = size * 0.42;
+  const dotBorderWidth = 2;
+  const dotSize =
+    dotBorderWidth * 2 +
+    (originalDotSize - dotBorderWidth * 2) * 1.24;
 
   return (
     <View

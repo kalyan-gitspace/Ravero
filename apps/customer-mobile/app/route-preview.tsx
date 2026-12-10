@@ -1372,28 +1372,32 @@ export function RoutePreviewScreen() {
           </View>
         </View>
 
-        <BlurTargetView
-          ref={mapBlurTarget}
-          style={[styles.mapArea, { height: collapsedSheetTop }]}
+        <Animated.View
+          style={[
+            styles.mapArea,
+            { height: Platform.OS === 'web' ? sheetTop : collapsedSheetTop },
+          ]}
         >
-          {hasBothLocations && selectedRoute && pickup && drop ? (
-            <RouteMap
-              destination={drop}
-              destinationLabel={drop.label}
-              origin={pickup}
-              originLabel={pickup.label}
-              route={selectedRoute}
-            />
-          ) : (
-            <View style={styles.mapLoading}>
-              {routeLoading ? (
-                <ActivityIndicator color={colors.black} size="large" />
-              ) : (
-                <Text style={styles.mapStatus}>{routeError ?? 'Route preview unavailable.'}</Text>
-              )}
-            </View>
-          )}
-        </BlurTargetView>
+          <BlurTargetView ref={mapBlurTarget} style={StyleSheet.absoluteFill}>
+            {hasBothLocations && selectedRoute && pickup && drop ? (
+              <RouteMap
+                destination={drop}
+                destinationLabel={drop.label}
+                origin={pickup}
+                originLabel={pickup.label}
+                route={selectedRoute}
+              />
+            ) : (
+              <View style={styles.mapLoading}>
+                {routeLoading ? (
+                  <ActivityIndicator color={colors.black} size="large" />
+                ) : (
+                  <Text style={styles.mapStatus}>{routeError ?? 'Route preview unavailable.'}</Text>
+                )}
+              </View>
+            )}
+          </BlurTargetView>
+        </Animated.View>
 
         <Animated.View style={[styles.sheet, { top: sheetTop }]}>
           <BlurTargetView ref={footerBlurTarget} style={styles.sheetBackground}>
