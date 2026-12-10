@@ -29,7 +29,7 @@ export function BottomTabBar() {
     if (containerWidth <= 0 || selectedIndex < 0) return;
     const tabWidth = containerWidth / tabs.length;
     Animated.timing(movingX, {
-      toValue: tabWidth * selectedIndex + (tabWidth - 42) / 2 + 4,
+      toValue: tabWidth * selectedIndex + (tabWidth - 42) / 2,
       duration: 360,
       easing: Easing.bezier(0.22, 1, 0.36, 1),
       useNativeDriver: true,

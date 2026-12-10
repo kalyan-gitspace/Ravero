@@ -140,13 +140,6 @@ export class CustomerBookingService {
   }
 
   private createEstimate(customerId: string, input: CreateBookingInput): FareEstimate {
-    if (input.stops.length > 0) {
-      throw new createAppError(
-        400,
-        'FARE_ROUTE_STOPS_UNSUPPORTED',
-        'Fare estimates currently require a direct pickup-to-destination route.',
-      );
-    }
     if (input.serviceTypeCode !== 'AUTO' && !isCabTariffCode(input.serviceTypeCode)) {
       throw new createAppError(400, 'SERVICE_TYPE_UNAVAILABLE', 'Tariff setup is pending for this ride category.');
     }

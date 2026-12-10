@@ -1,4 +1,4 @@
-import { ArrowLeft, Crosshair, MapPin, Search, X } from 'lucide-react-native';
+import { ArrowLeft, MapPin, Search, X } from 'lucide-react-native';
 import type { ComponentRef } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -26,6 +26,7 @@ import type { LocationSuggestion, SelectedLocation } from '../src/api/types';
 import type { LocationTarget, RecentLocationReference } from '../src/location/types';
 import { getRecentLocations, saveRecentLocation } from '../src/location/recentLocations';
 import { RIDE_CATEGORIES } from '../src/booking/rideSelection';
+import { LiveLocationIcon } from '../components/location/LiveLocationIcon';
 
 const reverseGeocodeCache = new Map<string, SelectedLocation>();
 
@@ -242,14 +243,10 @@ export default function LocationSearchScreen() {
             position.coords.latitude,
             position.coords.longitude,
           );
-        } catch {
-          location = {
-            label: 'Unable to determine address',
-            address: '',
-            placeId: `coords-${position.coords.latitude.toFixed(6)}-${position.coords.longitude.toFixed(6)}`,
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-          };
+        } catch (error) {
+          throw error instanceof Error
+            ? error
+            : new Error('Could not determine the address for your current location.');
         }
         reverseGeocodeCache.set(coordinateKey, location);
       }
@@ -350,7 +347,7 @@ export default function LocationSearchScreen() {
                 {locating ? (
                   <ActivityIndicator color={colors.black} size="small" />
                 ) : (
-                  <Icon icon={Crosshair} size={20} />
+                  <LiveLocationIcon size={20} />
                 )}
               </View>
               <View style={styles.rowCopy}>

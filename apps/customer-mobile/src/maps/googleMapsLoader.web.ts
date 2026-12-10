@@ -1,5 +1,7 @@
 
 export interface GoogleMapInstance {
+  setCenter: (position: unknown) => void;
+  panTo: (position: unknown) => void;
   fitBounds: (
     bounds: unknown,
     padding?: number | { top: number; right: number; bottom: number; left: number },

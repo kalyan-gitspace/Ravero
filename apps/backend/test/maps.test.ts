@@ -32,6 +32,30 @@ test('Google Places search requires a key and normalizes place details', async (
     error instanceof AppError && error.code === 'PLACES_NOT_CONFIGURED');
 });
 
+test('Google reverse geocoding preserves exact selected coordinates', async () => {
+  const fetcher: typeof fetch = async (input) => {
+    const url = String(input);
+    assert.match(url, /^https:\/\/maps\.googleapis\.com\/maps\/api\/geocode\/json\?/);
+    assert.match(url, /latlng=17\.385%2C78\.4867/);
+    return new Response(JSON.stringify({
+      status: 'OK',
+      results: [{
+        place_id: 'test-place-id',
+        formatted_address: 'Hyderabad, Telangana, India',
+        address_components: [
+          { long_name: 'Hyderabad', types: ['locality'] },
+          { long_name: 'Telangana', types: ['administrative_area_level_1'] },
+        ],
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  const client = new GooglePlacesClient({ apiKey: 'test-server-key', timeoutMs: 100, fetcher });
+  const result = await client.reverse({ latitude: 17.385, longitude: 78.4867 });
+  assert.equal(result.formattedAddress, 'Hyderabad, Telangana, India');
+  assert.equal(result.placeId, 'test-place-id');
+  assert.deepEqual(result.coordinates, { latitude: 17.385, longitude: 78.4867 });
+});
+
 test('Google Routes decodes valid route geometry and alternative routes', async () => {
   const fetcher: typeof fetch = async () => new Response(JSON.stringify({
     routes: [

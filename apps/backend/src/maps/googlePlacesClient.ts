@@ -71,38 +71,76 @@ export class GooglePlacesClient {
   }
 
   async reverse(coordinates: Coordinates): Promise<ReverseGeocodeResult> {
-    const payload = await this.request('/v1/places:searchText', {
-      textQuery: `${coordinates.latitude},${coordinates.longitude}`,
-      pageSize: 1,
-      locationBias: {
-        circle: {
-          center: coordinates,
-          radius: 100,
-        },
-      },
-    });
-    const place = Array.isArray(payload.places) ? payload.places[0] : null;
-    if (!isRecord(place)) {
-      return {
-        placeId: `coords-${coordinates.latitude.toFixed(6)}-${coordinates.longitude.toFixed(6)}`,
-        displayName: `${coordinates.latitude.toFixed(5)}, ${coordinates.longitude.toFixed(5)}`,
-        formattedAddress: `${coordinates.latitude.toFixed(5)}, ${coordinates.longitude.toFixed(5)}`,
-        coordinates,
-        components: {},
-      };
+    if (!this.options.apiKey) {
+      throw new AppError(503, 'PLACES_NOT_CONFIGURED', 'Reverse geocoding is unavailable until Google Places is configured.');
     }
-    const location = coordinate(place);
-    const formattedAddress =
-      typeof place.formattedAddress === 'string' ? place.formattedAddress : '';
-    return {
-      placeId: typeof place.id === 'string' ? place.id : `coords-${coordinates.latitude.toFixed(6)}-${coordinates.longitude.toFixed(6)}`,
-      displayName: typeof place.displayName === 'object' && isRecord(place.displayName) && typeof place.displayName.text === 'string'
-        ? place.displayName.text
-        : formattedAddress,
-      formattedAddress: formattedAddress || `${coordinates.latitude.toFixed(5)}, ${coordinates.longitude.toFixed(5)}`,
-      coordinates: location ?? coordinates,
-      components: {},
-    };
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.options.timeoutMs);
+    try {
+      const latlng = `${coordinates.latitude},${coordinates.longitude}`;
+      const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${encodeURIComponent(latlng)}&key=${encodeURIComponent(this.options.apiKey)}`;
+      const response = await this.fetcher(url, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      const payload: unknown = await response.json();
+      if (!response.ok) {
+        throw new AppError(502, 'MAPS_PROVIDER_ERROR', 'Google Geocoding could not complete the request.');
+      }
+      if (!isRecord(payload)) {
+        throw new AppError(502, 'MAPS_INVALID_PROVIDER_RESPONSE', 'Google Geocoding returned invalid data.');
+      }
+      if (payload.status !== 'OK') {
+        if (payload.status === 'ZERO_RESULTS') {
+          throw new AppError(404, 'REVERSE_GEOCODE_NOT_FOUND', 'No address was found for these coordinates.');
+        }
+        throw new AppError(502, 'MAPS_PROVIDER_ERROR', 'Google Geocoding could not resolve these coordinates.');
+      }
+      const results = payload.results;
+      if (!Array.isArray(results) || !isRecord(results[0])) {
+        throw new AppError(404, 'REVERSE_GEOCODE_NOT_FOUND', 'No address was found for these coordinates.');
+      }
+      const place = results[0];
+      const formattedAddress =
+        typeof place.formatted_address === 'string' ? place.formatted_address.trim() : '';
+      if (!formattedAddress) {
+        throw new AppError(502, 'MAPS_INVALID_PROVIDER_RESPONSE', 'Google Geocoding returned no formatted address.');
+      }
+      const placeId =
+        typeof place.place_id === 'string' && place.place_id.trim()
+          ? place.place_id.trim()
+          : `coords-${coordinates.latitude.toFixed(6)}-${coordinates.longitude.toFixed(6)}`;
+      const components: Record<string, unknown> = {};
+      if (Array.isArray(place.address_components)) {
+        for (const component of place.address_components) {
+          if (!isRecord(component) || !Array.isArray(component.types)) continue;
+          for (const type of component.types) {
+            if (typeof type === 'string' && typeof component.long_name === 'string') {
+              components[type] = component.long_name;
+            }
+          }
+        }
+      }
+      return {
+        placeId,
+        displayName: formattedAddress,
+        formattedAddress,
+        coordinates,
+        components,
+      };
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError(
+        controller.signal.aborted ? 504 : 502,
+        controller.signal.aborted ? 'MAPS_PROVIDER_TIMEOUT' : 'MAPS_PROVIDER_UNAVAILABLE',
+        controller.signal.aborted
+          ? 'Google Geocoding request timed out.'
+          : 'Google Geocoding is currently unavailable.',
+      );
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   private async getPlace(placeId: string): Promise<LocationSearchResult | null> {

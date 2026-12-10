@@ -1,7 +1,7 @@
 
 import { ArrowLeft, MapPin } from 'lucide-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -18,8 +18,10 @@ import type { LocationTarget } from '../src/location/types';
 import { saveRecentLocation } from '../src/location/recentLocations';
 import {
   loadGoogleMaps,
+  type GoogleMapsLibrary,
   type GoogleMapInstance,
 } from '../src/maps/googleMapsLoader.web';
+import { LiveLocationIcon } from '../components/location/LiveLocationIcon';
 
 const INITIAL_CENTER = { lat: 17.385, lng: 78.4867 };
 const MAP_CONTAINER_ID = 'ravero-google-location-map';
@@ -35,6 +37,10 @@ export default function LocationMapWebScreen() {
 
   const [center, setCenter] = useState(INITIAL_CENTER);
   const [confirming, setConfirming] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const mapRef = useRef<GoogleMapInstance | null>(null);
+  const libraryRef = useRef<GoogleMapsLibrary | null>(null);
+  const userMarkerRef = useRef<InstanceType<GoogleMapsLibrary['Marker']> | null>(null);
   const [message, setMessage] = useState<string | null>(() =>
     process.env.EXPO_PUBLIC_GOOGLE_MAPS_WEB_KEY
       ? 'Loading Google Maps...'
@@ -68,6 +74,8 @@ export default function LocationMapWebScreen() {
           streetViewControl: false,
           fullscreenControl: false,
         });
+        mapRef.current = map;
+        libraryRef.current = library;
 
         map.addListener('idle', () => {
           if (!active || !map) return;
@@ -105,8 +113,53 @@ export default function LocationMapWebScreen() {
 
     return () => {
       active = false;
+      mapRef.current = null;
+      libraryRef.current = null;
+      userMarkerRef.current?.setMap(null);
+      userMarkerRef.current = null;
     };
   }, []);
+
+  const moveToCurrentLocation = async () => {
+    if (!navigator.geolocation) {
+      setMessage('Location access is not supported by this browser.');
+      return;
+    }
+    setLocating(true);
+    setMessage(null);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const nextCenter = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+        };
+        setCenter(nextCenter);
+        mapRef.current?.panTo(nextCenter);
+        if (libraryRef.current) {
+          userMarkerRef.current?.setMap(null);
+          userMarkerRef.current = new libraryRef.current.Marker({
+            map: mapRef.current,
+            position: nextCenter,
+            title: 'Your location',
+            icon: {
+              path: 'M -8,0 A 8,8 0 1,1 8,0 A 8,8 0 1,1 -8,0',
+              fillColor: '#4285F4',
+              fillOpacity: 1,
+              strokeColor: '#FFFFFF',
+              strokeWeight: 3,
+              scale: 1,
+            },
+          });
+        }
+        setLocating(false);
+      },
+      () => {
+        setMessage('Location access is required to center the map on your position.');
+        setLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 },
+    );
+  };
 
   const confirmLocation = async () => {
     setConfirming(true);
@@ -156,6 +209,19 @@ export default function LocationMapWebScreen() {
         <View pointerEvents="none" style={styles.centerMarker}>
           <Icon color={colors.black} icon={MapPin} size={36} />
         </View>
+        <Pressable
+          accessibilityLabel="Use current location"
+          accessibilityRole="button"
+          disabled={locating}
+          onPress={() => void moveToCurrentLocation()}
+          style={styles.currentLocationButton}
+        >
+          {locating ? (
+            <ActivityIndicator color={colors.black} size="small" />
+          ) : (
+            <LiveLocationIcon size={22} />
+          )}
+        </Pressable>
 
         {message ? (
           <View pointerEvents="none" style={styles.mapMessage}>
@@ -224,6 +290,19 @@ const styles = StyleSheet.create({
     top: '50%',
     alignItems: 'center',
     transform: [{ translateY: -18 }],
+  },
+  currentLocationButton: {
+    position: 'absolute',
+    right: 72,
+    bottom: spacing.md,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 24,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
   mapMessage: {
     position: 'absolute',

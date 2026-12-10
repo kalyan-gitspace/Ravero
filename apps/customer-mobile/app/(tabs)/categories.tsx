@@ -1,5 +1,5 @@
 import * as Location from 'expo-location';
-import { ArrowDownUp, Crosshair, X } from 'lucide-react-native';
+import { ArrowDownUp, X } from 'lucide-react-native';
 import { useState } from 'react';
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -10,6 +10,7 @@ import { useLocationSelection } from '../../components/location/LocationSelectio
 import { Icon } from '../../components/Icon';
 import { customerApi } from '../../src/api/client';
 import type { SelectedLocation } from '../../src/api/types';
+import { LiveLocationIcon } from '../../components/location/LiveLocationIcon';
 
 const categories = [
   { title: 'Auto', detail: 'Three-wheeler rides', code: 'AUTO', category: 'Auto', image: require('../../assets/category-auto.jpeg') },
@@ -85,14 +86,10 @@ export default function CategoriesScreen() {
           position.coords.latitude,
           position.coords.longitude,
         );
-      } catch {
-        resolved = {
-          label: 'Unable to determine address',
-          address: '',
-          placeId: `coords-${position.coords.latitude.toFixed(6)}-${position.coords.longitude.toFixed(6)}`,
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-        };
+      } catch (error) {
+        throw error instanceof Error
+          ? error
+          : new Error('Could not determine the address for your current location.');
       }
       selectLocation('pickup', resolved);
     } catch {
@@ -184,7 +181,7 @@ export default function CategoriesScreen() {
             </View>
 
             <Pressable disabled={locating} onPress={() => void resolveCurrentLocation()} style={styles.currentButton}>
-              {locating ? <ActivityIndicator size="small" color={colors.black} /> : <Icon icon={Crosshair} size={18} />}
+              {locating ? <ActivityIndicator size="small" color={colors.black} /> : <LiveLocationIcon size={18} />}
               <Text style={styles.currentText}>{locating ? 'Resolving address…' : 'Current location'}</Text>
             </Pressable>
             {locationError ? <Text accessibilityRole="alert" style={styles.locationError}>{locationError}</Text> : null}

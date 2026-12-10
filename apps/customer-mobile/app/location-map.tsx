@@ -1,6 +1,7 @@
+import * as Location from 'expo-location';
 import { ArrowLeft, MapPin } from 'lucide-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import MapView, { PROVIDER_GOOGLE, type Region } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -12,6 +13,7 @@ import { customerApi } from '../src/api/client';
 import type { LocationTarget } from '../src/location/types';
 import { saveRecentLocation } from '../src/location/recentLocations';
 import { RIDE_CATEGORIES } from '../src/booking/rideSelection';
+import { LiveLocationIcon } from '../components/location/LiveLocationIcon';
 
 const INITIAL_REGION: Region = {
   latitude: 17.385,
@@ -32,9 +34,36 @@ export default function LocationMapScreen() {
   const target: LocationTarget = params.target === 'drop' ? 'drop' : 'pickup';
   const { pickup, drop, selectLocation } = useLocationSelection();
   const { selectedCategory, selectCategory } = useBookingSelection();
+  const mapRef = useRef<MapView>(null);
   const [center, setCenter] = useState({ latitude: INITIAL_REGION.latitude, longitude: INITIAL_REGION.longitude });
   const [confirming, setConfirming] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+
+  const moveToCurrentLocation = async () => {
+    setLocating(true);
+    setMessage(null);
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (!permission.granted) {
+        setMessage('Location access is required to center the map on your position.');
+        return;
+      }
+      const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const region: Region = {
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        latitudeDelta: 0.01,
+        longitudeDelta: 0.01,
+      };
+      setCenter({ latitude: region.latitude, longitude: region.longitude });
+      mapRef.current?.animateToRegion(region, 500);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not determine your location.');
+    } finally {
+      setLocating(false);
+    }
+  };
 
   const confirmLocation = async () => {
     setConfirming(true);
@@ -86,11 +115,29 @@ export default function LocationMapScreen() {
       </View>
       <View style={styles.mapArea}>
         <MapView
+          ref={mapRef}
           provider={PROVIDER_GOOGLE}
           initialRegion={INITIAL_REGION}
+          showsUserLocation
+          showsMyLocationButton={false}
+          userLocationAnnotationTitle="Your location"
+          onRegionChange={(region) => setCenter({ latitude: region.latitude, longitude: region.longitude })}
           onRegionChangeComplete={setCenter}
           style={StyleSheet.absoluteFill}
         />
+        <Pressable
+          accessibilityLabel="Use current location"
+          accessibilityRole="button"
+          disabled={locating}
+          onPress={() => void moveToCurrentLocation()}
+          style={styles.currentLocationButton}
+        >
+          {locating ? (
+            <ActivityIndicator color={colors.black} size="small" />
+          ) : (
+            <LiveLocationIcon size={22} />
+          )}
+        </Pressable>
         <View pointerEvents="none" style={styles.centerMarker}>
           <Icon color={colors.black} icon={MapPin} size={36} />
         </View>
@@ -118,6 +165,19 @@ const styles = StyleSheet.create({
   backButton: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', marginRight: spacing.sm },
   title: { color: colors.black, fontSize: 20, fontWeight: '700' },
   mapArea: { minHeight: 260, flex: 1, overflow: 'hidden', backgroundColor: colors.greyLight },
+  currentLocationButton: {
+    position: 'absolute',
+    right: 72,
+    bottom: spacing.md,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 24,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
   centerMarker: { position: 'absolute', left: 0, right: 0, top: '50%', alignItems: 'center', transform: [{ translateY: -18 }] },
   bottomPanel: { gap: spacing.sm, padding: spacing.lg },
   helper: { color: colors.textSecondary, fontSize: 12, lineHeight: 18 },
