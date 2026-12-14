@@ -1,5 +1,9 @@
 export type LocationTarget = 'pickup' | 'drop';
 
+export function shouldShowPickupDropLocationBox(locationContext?: string): boolean {
+  return locationContext === 'edit_existing_locations';
+}
+
 export interface SelectedLocation {
   label: string;
   address: string;

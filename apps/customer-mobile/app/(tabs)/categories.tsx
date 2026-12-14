@@ -1,7 +1,7 @@
 import * as Location from 'expo-location';
 import { ArrowDownUp, X } from 'lucide-react-native';
 import { useState } from 'react';
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
@@ -11,8 +11,17 @@ import { Icon } from '../../components/Icon';
 import { customerApi } from '../../src/api/client';
 import type { SelectedLocation } from '../../src/api/types';
 import { LiveLocationIcon } from '../../components/location/LiveLocationIcon';
+import type { RideCategory, RideServiceTypeCode } from '../../src/booking/rideSelection';
 
-const categories = [
+const categories: {
+  title: string;
+  detail: string;
+  code: RideServiceTypeCode;
+  category: RideCategory;
+  image: number;
+}[] = [
+  { title: 'Bike', detail: 'Fare not configured', code: 'BIKE', category: 'Bike', image: require('../../assets/category-bike.jpeg') },
+  { title: 'Scooty', detail: 'Fare not configured', code: 'SCOOTY', category: 'Scooty', image: require('../../assets/category-scooty.png') },
   { title: 'Auto', detail: 'Three-wheeler rides', code: 'AUTO', category: 'Auto', image: require('../../assets/category-auto.jpeg') },
   { title: 'Ravero-Eco Non AC', detail: 'Cab · Non AC', code: 'CAB_ECO_NON_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
   { title: 'Ravero-Eco AC', detail: 'Cab · AC', code: 'CAB_ECO_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
@@ -20,29 +29,33 @@ const categories = [
   { title: 'Premium AC', detail: 'Cab · Premium · AC', code: 'CAB_PREMIUM_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
   { title: 'Ravero-XL Non AC', detail: 'Cab · Extra space · Non AC', code: 'CAB_XL_NON_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
   { title: 'Ravero-XL AC', detail: 'Cab · Extra space · AC', code: 'CAB_XL_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
-  { title: 'Rentals', detail: 'Choose from six Cab rental types', code: 'RENTALS', category: 'Rentals', image: require('../../assets/category-rentals.jpeg') },
   { title: 'Schedule', detail: 'Choose a future date and time', code: 'SCHEDULE', category: 'Schedule', image: require('../../assets/category-schedule.jpeg') },
+  { title: 'Engage', detail: 'Fare not configured', code: 'ENGAGE', category: 'Engage', image: require('../../assets/category-engage.png') },
+  { title: 'Rentals', detail: 'Choose from six Cab rental types', code: 'RENTALS', category: 'Rentals', image: require('../../assets/category-rentals.jpeg') },
   { title: 'Transport', detail: 'Commercial transport', code: 'TRANSPORT', category: 'Transport', image: require('../../assets/category-transport.jpeg') },
-  { title: 'Machinery', detail: 'Specialised vehicle service', code: 'MACHINERY', category: 'Machinery', image: require('../../assets/category-machinery.png') },
-  { title: 'Outstation', detail: 'Intercity travel', code: 'OUTSTATION', category: 'Outstation', image: require('../../assets/category-outstation.png') },
-] as const;
+  // { title: 'Machinery', detail: 'Specialised vehicle service', code: 'MACHINERY', category: 'Machinery', image: require('../../assets/category-machinery.png') },
+  // { title: 'Outstation', detail: 'Intercity travel', code: 'OUTSTATION', category: 'Outstation', image: require('../../assets/category-outstation.png') },
+];
 
 export default function CategoriesScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { selectCategory, selectServiceType, selectRentalServiceType } = useBookingSelection();
+  const { selectServiceType, selectRentalServiceType } = useBookingSelection();
   const { pickup, drop, selectLocation, swapLocations } = useLocationSelection();
+  const [viewportWidth, setViewportWidth] = useState(0);
   const [locationSheetOpen, setLocationSheetOpen] = useState(false);
   const [sheetCategoryParam, setSheetCategoryParam] = useState('Auto');
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
 
   const openLocationSearch = (target: 'pickup' | 'drop') => {
+    setLocationSheetOpen(false);
     router.push({
       pathname: '/location-search',
       params: {
         target,
         category: sheetCategoryParam,
+        locationContext: 'new_booking',
         returnTo: 'category-location',
       },
     });
@@ -51,18 +64,24 @@ export default function CategoriesScreen() {
   const selectCategoryFromCard = (category: typeof categories[number]) => {
     if (category.category === 'Rentals') {
       selectRentalServiceType('CAB_ECO_NON_AC');
-      setSheetCategoryParam('Rentals');
-    } else if (category.category === 'Cab') {
-      selectServiceType(category.code);
-      setSheetCategoryParam(category.code);
     } else {
-      selectCategory(category.category);
-      if (category.category === 'Schedule') selectServiceType('SCHEDULE');
-      if (category.category === 'Transport') selectServiceType('TRANSPORT');
-      if (category.category === 'Machinery') selectServiceType('MACHINERY');
-      if (category.category === 'Outstation') selectServiceType('OUTSTATION');
-      setSheetCategoryParam(category.category);
+      selectServiceType(category.code);
     }
+
+    if (Platform.OS !== 'web' || viewportWidth < 768) {
+      router.push({
+        pathname: '/location-search',
+        params: {
+          target: 'pickup',
+          category: category.category === 'Cab' ? category.code : category.category,
+          locationContext: 'new_booking',
+          returnTo: 'category-location',
+        },
+      });
+      return;
+    }
+
+    setSheetCategoryParam(category.category === 'Cab' ? category.code : category.category);
     setLocationSheetOpen(true);
   };
 
@@ -113,6 +132,10 @@ export default function CategoriesScreen() {
 
   return (
     <ScrollView
+      onLayout={(event) => {
+        const nextWidth = event.nativeEvent.layout.width;
+        setViewportWidth((current) => current === nextWidth ? current : nextWidth);
+      }}
       contentContainerStyle={[styles.content, { paddingBottom: 112 + insets.bottom }]}
       showsVerticalScrollIndicator={false}
     >

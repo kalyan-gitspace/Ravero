@@ -10,11 +10,17 @@ import {
   SAME_LOCATION_ERROR,
   selectShortestValidRoute,
 } from '../src/booking/ridePreview.ts';
+import {
+  getRideCategoryForServiceType,
+  RIDE_CATEGORIES,
+} from '../src/booking/rideSelection.ts';
 import { createMapRouteRequest } from '../src/maps/routeRequest.ts';
 import {
   hasValidMapCoordinates,
   resolveMapSelection,
 } from '../src/location/mapSelectionConfirmation.ts';
+import { shouldShowPickupDropLocationBox } from '../src/location/types.ts';
+import { getInitialMapCoordinates } from '../src/location/mapCamera.ts';
 
 const request = {
   serviceTypeCode: 'AUTO',
@@ -77,6 +83,34 @@ const estimate = {
   expiresAt: '2026-11-24T10:00:00.000Z',
 };
 
+test('active service categories retain their order and new services have independent IDs without fares', () => {
+  assert.deepEqual(RIDE_CATEGORIES, [
+    'Bike',
+    'Scooty',
+    'Auto',
+    'Cab',
+    'Schedule',
+    'Engage',
+    'Rentals',
+    'Transport',
+  ]);
+
+  for (const [serviceType, category] of [
+    ['BIKE', 'Bike'],
+    ['SCOOTY', 'Scooty'],
+    ['ENGAGE', 'Engage'],
+  ]) {
+    assert.equal(getRideCategoryForServiceType(serviceType), category);
+    assert.equal(isSupportedRideCategory(serviceType), false);
+  }
+});
+
+test('pickup and drop summary is limited to existing-location edits', () => {
+  assert.equal(shouldShowPickupDropLocationBox('edit_existing_locations'), true);
+  assert.equal(shouldShowPickupDropLocationBox('new_booking'), false);
+  assert.equal(shouldShowPickupDropLocationBox(undefined), false);
+});
+
 test('map pickup confirmation keeps the exact map center and returns for drop selection', () => {
   const geocodedLocation = {
     ...request.pickup,
@@ -95,6 +129,35 @@ test('map pickup confirmation keeps the exact map center and returns for drop se
   assert.deepEqual(confirmation.location, {
     ...geocodedLocation,
     ...center,
+  });
+
+  test('map camera uses coordinates for the active location and prefers passed coordinates', () => {
+    const pickup = {
+      label: 'Laxmi Starch Colony',
+      address: 'Laxmi Starch Colony, Hyderabad',
+      latitude: 17.412,
+      longitude: 78.421,
+    };
+    const drop = {
+      label: 'Ibrahimpatnam Bus Stop',
+      address: 'Ibrahimpatnam, Telangana',
+      latitude: 17.193,
+      longitude: 78.654,
+    };
+
+    assert.deepEqual(
+      getInitialMapCoordinates('pickup', pickup, drop),
+      { latitude: pickup.latitude, longitude: pickup.longitude },
+    );
+    assert.deepEqual(
+      getInitialMapCoordinates('drop', pickup, drop),
+      { latitude: drop.latitude, longitude: drop.longitude },
+    );
+    assert.deepEqual(
+      getInitialMapCoordinates('drop', pickup, drop, '17.2', '78.7'),
+      { latitude: 17.2, longitude: 78.7 },
+    );
+    assert.equal(getInitialMapCoordinates('pickup', null, drop), null);
   });
   assert.equal(confirmation.pickup, confirmation.location);
   assert.equal(confirmation.drop, null);

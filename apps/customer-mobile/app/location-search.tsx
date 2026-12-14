@@ -20,10 +20,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '@ravero/design-tokens';
 import { Icon } from '../components/Icon';
 import { useLocationSelection } from '../components/location/LocationSelectionContext';
+import { PickupDropLocationBox } from '../components/location/PickupDropLocationBox';
 import { useBookingSelection } from '../components/booking/BookingSelectionContext';
 import { customerApi } from '../src/api/client';
 import type { LocationSuggestion, SelectedLocation } from '../src/api/types';
-import type { LocationTarget, RecentLocationReference } from '../src/location/types';
+import {
+  shouldShowPickupDropLocationBox,
+  type LocationTarget,
+  type RecentLocationReference,
+} from '../src/location/types';
 import { getRecentLocations, saveRecentLocation } from '../src/location/recentLocations';
 import { RIDE_CATEGORIES } from '../src/booking/rideSelection';
 import { LiveLocationIcon } from '../components/location/LiveLocationIcon';
@@ -51,17 +56,19 @@ export default function LocationSearchScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
     target?: string;
+    locationContext?: string;
     category?: string;
     stops?: string;
     scheduledAt?: string;
     rescheduleBookingId?: string;
     returnTo?: string;
   }>();
-  const target: LocationTarget = params.target === 'drop' ? 'drop' : 'pickup';
+  const routeTarget: LocationTarget = params.target === 'drop' ? 'drop' : 'pickup';
   const { pickup, drop, selectLocation } = useLocationSelection();
   const { selectedCategory, selectCategory } = useBookingSelection();
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const requestId = useRef(0);
+  const activeTarget = routeTarget;
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<LocationSuggestion[]>([]);
   const [recent, setRecent] = useState<RecentLocationReference[]>([]);
@@ -81,16 +88,9 @@ export default function LocationSearchScreen() {
     };
   }, []);
 
-  useEffect(() => {
-    const text = query.trim();
-    if (text.length < 2) {
-      requestId.current += 1;
-      return;
-    }
-
-    const currentRequestId = ++requestId.current;
-    const selectedBias = target === 'drop' ? pickup : drop;
-    const timer = setTimeout(() => {
+  const searchPlaces = useCallback(
+    (text: string, currentRequestId: number) => {
+      const selectedBias = activeTarget === 'drop' ? pickup : drop;
       setLoadingSuggestions(true);
       setMessage(null);
       void customerApi
@@ -111,10 +111,39 @@ export default function LocationSearchScreen() {
         .finally(() => {
           if (currentRequestId === requestId.current) setLoadingSuggestions(false);
         });
+    },
+    [activeTarget, drop, pickup],
+  );
+
+  useEffect(() => {
+    const text = query.trim();
+    if (text.length < 2) {
+      requestId.current += 1;
+      return;
+    }
+
+    const currentRequestId = ++requestId.current;
+    const timer = setTimeout(() => {
+      searchPlaces(text, currentRequestId);
     }, 350);
 
     return () => clearTimeout(timer);
-  }, [drop, pickup, query, target]);
+  }, [query, searchPlaces]);
+
+  const activateTarget = (nextTarget: LocationTarget) => {
+    if (nextTarget === routeTarget) {
+      inputRef.current?.focus();
+      return;
+    }
+
+    requestId.current += 1;
+    setQuery('');
+    setSuggestions([]);
+    setMessage(null);
+    setLoadingSuggestions(false);
+    router.setParams({ target: nextTarget });
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
 
   const completeSelection = useCallback(
     async (location: SelectedLocation, recentQuery = '') => {
@@ -128,20 +157,42 @@ export default function LocationSearchScreen() {
         console.error('Could not save the selected location to recent places.', error);
       }
 
-      selectLocation(target, location);
+      selectLocation(activeTarget, location);
       const selectedCategoryParam = typeof params.category === 'string'
         ? RIDE_CATEGORIES.find((category) => category === params.category)
         : undefined;
       if (selectedCategoryParam) selectCategory(selectedCategoryParam);
-      const otherLocation = target === 'pickup' ? drop : pickup;
+      const otherLocation = activeTarget === 'pickup' ? drop : pickup;
       const bothLocationsValid = hasValidCoordinates(location) && hasValidCoordinates(otherLocation);
-      if (params.returnTo === 'ride-selection' || !bothLocationsValid) {
+      if (
+        params.returnTo === 'category-location' &&
+        hasValidCoordinates(location) &&
+        !hasValidCoordinates(otherLocation)
+      ) {
+        requestId.current += 1;
+        setQuery('');
+        setSuggestions([]);
+        setLoadingSuggestions(false);
+        setMessage(null);
+        router.replace({
+          pathname: '/location-search',
+          params: {
+            target: activeTarget === 'pickup' ? 'drop' : 'pickup',
+            category: typeof params.category === 'string' ? params.category : selectedCategory,
+            ...(typeof params.locationContext === 'string'
+              ? { locationContext: params.locationContext }
+              : {}),
+            returnTo: 'category-location',
+          },
+        });
+      } else if (params.returnTo === 'ride-selection' || !bothLocationsValid) {
         router.back();
       } else {
         router.replace({
           pathname: '/route-preview',
           params: {
-            category: selectedCategoryParam ?? selectedCategory,
+            category: selectedCategoryParam ??
+              (typeof params.category === 'string' ? params.category : selectedCategory),
             ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
             ...(typeof params.scheduledAt === 'string' ? { scheduledAt: params.scheduledAt } : {}),
             ...(typeof params.rescheduleBookingId === 'string'
@@ -157,6 +208,7 @@ export default function LocationSearchScreen() {
     [
       drop,
       params.category,
+      params.locationContext,
       params.returnTo,
       params.scheduledAt,
       params.rescheduleBookingId,
@@ -166,7 +218,7 @@ export default function LocationSearchScreen() {
       selectCategory,
       selectLocation,
       selectedCategory,
-      target,
+      activeTarget,
     ],
   );
 
@@ -264,6 +316,8 @@ export default function LocationSearchScreen() {
     !loadingSuggestions &&
     suggestions.length === 0 &&
     !message;
+  const activeLocation = activeTarget === 'pickup' ? pickup : drop;
+  const showLocationSummary = shouldShowPickupDropLocationBox(params.locationContext);
 
   return (
     <SafeAreaView edges={['top']} style={styles.screen}>
@@ -279,19 +333,37 @@ export default function LocationSearchScreen() {
         >
           <Icon icon={ArrowLeft} size={22} />
         </Pressable>
-        <Text style={styles.title}>
-          {target === 'pickup' ? 'Choose pickup' : 'Choose drop location'}
-        </Text>
+        <Text style={styles.title}>Choose pickup &amp; drop locations</Text>
       </View>
 
-      <View style={styles.searchBox}>
+      {showLocationSummary ? (
+        <View style={styles.locationSummary}>
+          <PickupDropLocationBox
+            activeTarget={activeTarget}
+            drop={drop}
+            onSelectTarget={activateTarget}
+            pickup={pickup}
+          />
+        </View>
+      ) : null}
+
+      <View
+        onPointerDown={Platform.OS === 'web' ? () => inputRef.current?.focus() : undefined}
+        onTouchStart={Platform.OS !== 'web' ? () => inputRef.current?.focus() : undefined}
+        style={styles.searchBox}
+      >
         <Icon color={colors.textSecondary} icon={Search} size={19} />
         <TextInput
           ref={inputRef}
-          accessibilityLabel={target === 'pickup' ? 'Search pickup location' : 'Search drop location'}
+          nativeID="location-search-input"
+          accessibilityLabel={activeTarget === 'pickup' ? 'Search pickup location' : 'Search drop location'}
           autoCapitalize="words"
           autoCorrect={false}
           autoFocus
+          caretHidden={false}
+          editable
+          focusable
+          onPressIn={() => inputRef.current?.focus()}
           onChangeText={(text) => {
             requestId.current += 1;
             setQuery(text);
@@ -301,7 +373,15 @@ export default function LocationSearchScreen() {
           }}
           placeholder="Search a place, road, landmark..."
           placeholderTextColor={colors.textSecondary}
+          onSubmitEditing={() => {
+            const text = query.trim();
+            if (text.length < 2) return;
+            const currentRequestId = ++requestId.current;
+            searchPlaces(text, currentRequestId);
+          }}
+          returnKeyType="search"
           selectionColor={colors.black}
+          showSoftInputOnFocus
           style={styles.searchInput}
           value={query}
         />
@@ -337,51 +417,87 @@ export default function LocationSearchScreen() {
         >
           {sectionsVisible ? (
             <>
-            <Pressable
-              accessibilityRole="button"
-              disabled={locating}
-              onPress={() => void selectCurrentLocation()}
-              style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-            >
-              <View style={styles.currentIcon}>
-                {locating ? (
-                  <ActivityIndicator color={colors.black} size="small" />
-                ) : (
-                  <LiveLocationIcon size={20} />
-                )}
-              </View>
-              <View style={styles.rowCopy}>
-                <Text style={styles.rowTitle}>Current location</Text>
-                <Text style={styles.rowSubtitle}>
-                  {locating ? 'Finding and verifying your location…' : 'Use your device GPS'}
-                </Text>
-              </View>
-            </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={locating}
+                onPress={() => void selectCurrentLocation()}
+                style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+              >
+                <View style={styles.currentIcon}>
+                  {locating ? (
+                    <ActivityIndicator color={colors.black} size="small" />
+                  ) : (
+                    <LiveLocationIcon size={20} />
+                  )}
+                </View>
+                <View style={styles.rowCopy}>
+                  <Text style={styles.rowTitle}>Current location</Text>
+                  <Text style={styles.rowSubtitle}>
+                    {locating ? 'Finding and verifying your location…' : 'Use your device GPS'}
+                  </Text>
+                </View>
+              </Pressable>
+            </>
+          ) : null}
 
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              Keyboard.dismiss();
+              router.push({
+                pathname: '/location-map',
+                params: {
+                  target: activeTarget,
+                  category: typeof params.category === 'string' ? params.category : selectedCategory,
+                  ...(typeof params.locationContext === 'string'
+                    ? { locationContext: params.locationContext }
+                    : {}),
+                  ...(hasValidCoordinates(activeLocation)
+                    ? {
+                        latitude: String(activeLocation.latitude),
+                        longitude: String(activeLocation.longitude),
+                      }
+                    : {}),
+                  ...(params.returnTo ? { returnTo: params.returnTo } : {}),
+                  ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
+                  ...(typeof params.scheduledAt === 'string' ? { scheduledAt: params.scheduledAt } : {}),
+                  ...(typeof params.rescheduleBookingId === 'string'
+                    ? { rescheduleBookingId: params.rescheduleBookingId }
+                    : {}),
+                },
+              });
+            }}
+            style={({ pressed }) => [styles.utilityRow, pressed && styles.pressed]}
+          >
+            <Text style={styles.utilityText}>Set location on map</Text>
+          </Pressable>
+
+          {sectionsVisible ? (
+            <>
               {recent.length > 0 ? (
                 <>
-                <Text style={styles.sectionTitle}>Recent searches</Text>
-                {recent.map((location, index) => (
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={resolvingPlaceId !== null}
-                    key={`${location.placeId}-${index}`}
-                    onPress={() => void selectRecentLocation(location)}
-                    style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-                  >
-                    <View style={styles.placeIcon}>
-                      <Icon color={colors.textSecondary} icon={MapPin} size={18} />
-                    </View>
-                    <View style={styles.rowCopy}>
-                      <Text numberOfLines={1} style={styles.rowTitle}>
-                        {location.label || location.query || 'Recent location'}
-                      </Text>
-                      <Text numberOfLines={1} style={styles.rowSubtitle}>
-                        {location.address}
-                      </Text>
-                    </View>
-                  </Pressable>
-                ))}
+                  <Text style={styles.sectionTitle}>Recent searches</Text>
+                  {recent.map((location, index) => (
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={resolvingPlaceId !== null}
+                      key={`${location.placeId}-${index}`}
+                      onPress={() => void selectRecentLocation(location)}
+                      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+                    >
+                      <View style={styles.placeIcon}>
+                        <Icon color={colors.textSecondary} icon={MapPin} size={18} />
+                      </View>
+                      <View style={styles.rowCopy}>
+                        <Text numberOfLines={1} style={styles.rowTitle}>
+                          {location.label || location.query || 'Recent location'}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.rowSubtitle}>
+                          {location.address}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  ))}
                 </>
               ) : (
                 <Text style={styles.emptyState}>
@@ -430,28 +546,6 @@ export default function LocationSearchScreen() {
             </Text>
           ) : null}
 
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              Keyboard.dismiss();
-              router.push({
-                pathname: '/location-map',
-                params: {
-                  target,
-                  category: selectedCategory,
-                  ...(params.returnTo === 'ride-selection' ? { returnTo: 'ride-selection' } : {}),
-                  ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
-                  ...(typeof params.scheduledAt === 'string' ? { scheduledAt: params.scheduledAt } : {}),
-                  ...(typeof params.rescheduleBookingId === 'string'
-                    ? { rescheduleBookingId: params.rescheduleBookingId }
-                    : {}),
-                },
-              });
-            }}
-            style={({ pressed }) => [styles.utilityRow, pressed && styles.pressed]}
-          >
-            <Text style={styles.utilityText}>Set location on map</Text>
-          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -483,9 +577,16 @@ const styles = StyleSheet.create({
     marginRight: spacing.sm,
   },
   title: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     color: colors.black,
     fontSize: 20,
     fontWeight: '700',
+  },
+  locationSummary: {
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.sm,
   },
   searchBox: {
     minHeight: 52,
@@ -502,6 +603,8 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     minWidth: 0,
+    borderWidth: 0,
+    outlineWidth: 0,
     paddingVertical: spacing.sm,
     color: colors.black,
     fontSize: 15,

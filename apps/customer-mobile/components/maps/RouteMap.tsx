@@ -10,6 +10,7 @@ interface RouteMapProps {
   destination: { latitude: number; longitude: number };
   originLabel: string;
   destinationLabel: string;
+  locationButtonBottomOffset?: number;
 }
 
 export function RouteMap({

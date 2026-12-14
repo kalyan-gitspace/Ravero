@@ -170,6 +170,7 @@ export default function HomeScreen() {
       params: {
         target,
         category: selectedCategory,
+        locationContext: 'new_booking',
         ...(stops.length > 0
           ? { stops: JSON.stringify(stops.map((stop) => stop.address)) }
           : {}),
@@ -319,9 +320,6 @@ export default function HomeScreen() {
         <View style={styles.section}>
           <SectionHeading title="Choose a service category" />
           <ServiceCategoryGrid selected={selectedCategory} onSelect={selectCategory} />
-          <Text style={styles.note}>
-            Choose a category to see its available ride options after selecting your locations.
-          </Text>
         </View>
         {bookingError ? (
           <Text accessibilityRole="alert" style={styles.bookingError}>

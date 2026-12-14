@@ -41,6 +41,7 @@ const BookingSelectionContext = createContext<BookingSelectionValue | null>(null
 export function BookingSelectionProvider({ children }: { children: ReactNode }) {
   const [selectedServiceTypeCode, setSelectedServiceTypeCode] =
     useState<RideServiceTypeCode>('AUTO');
+  const [selectedCategory, setSelectedCategory] = useState<RideCategory>('Auto');
   const [rentalMode, setRentalMode] = useState(false);
   const [rentalTripType, setRentalTripType] = useState<RentalTripType>('ONE_WAY');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
@@ -48,16 +49,14 @@ export function BookingSelectionProvider({ children }: { children: ReactNode }) 
   const [fareRouteQuote, setFareRouteQuote] = useState<FareRouteQuote | null>(null);
   const [titaniumPointsByServiceType, setTitaniumPointsByServiceType] =
     useState<Partial<Record<RideServiceTypeCode, number>>>({});
-  const selectedCategory = rentalMode
-    ? 'Rentals'
-    : getRideCategoryForServiceType(selectedServiceTypeCode);
-
   const selectCategory = useCallback((category: RideCategory) => {
+    setSelectedCategory(category);
     setRentalMode(category === 'Rentals');
     setSelectedServiceTypeCode(defaultServiceTypeByCategory[category]);
   }, []);
 
   const selectServiceType = useCallback((code: RideServiceTypeCode) => {
+    setSelectedCategory(getRideCategoryForServiceType(code));
     setRentalMode(false);
     setSelectedServiceTypeCode(code);
   }, []);
@@ -66,11 +65,13 @@ export function BookingSelectionProvider({ children }: { children: ReactNode }) 
     if (!code.startsWith('CAB_')) {
       throw new Error('Rental bookings require one of the six Cab categories.');
     }
+    setSelectedCategory('Rentals');
     setRentalMode(true);
     setSelectedServiceTypeCode(code);
   }, []);
 
   const exitRentalMode = useCallback(() => {
+    setSelectedCategory('Cab');
     setRentalMode(false);
   }, []);
 

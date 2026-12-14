@@ -18,6 +18,7 @@ import { customerApi } from '../src/api/client';
 import type { LocationTarget } from '../src/location/types';
 import { saveRecentLocation } from '../src/location/recentLocations';
 import { hasValidMapCoordinates, resolveMapSelection } from '../src/location/mapSelectionConfirmation';
+import { getInitialMapCoordinates } from '../src/location/mapCamera';
 import { RIDE_CATEGORIES } from '../src/booking/rideSelection';
 import {
   loadGoogleMaps,
@@ -33,11 +34,14 @@ export default function LocationMapWebScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
     target?: string;
+    locationContext?: string;
     category?: string;
     returnTo?: string;
     stops?: string;
     scheduledAt?: string;
     rescheduleBookingId?: string;
+    latitude?: string | string[];
+    longitude?: string | string[];
   }>();
 
   const target: LocationTarget =
@@ -46,6 +50,16 @@ export default function LocationMapWebScreen() {
   const { pickup, drop, selectLocation } = useLocationSelection();
   const { selectedCategory, selectedServiceTypeCode, selectCategory } =
     useBookingSelection();
+  const initialCoordinates = getInitialMapCoordinates(
+    target,
+    pickup,
+    drop,
+    params.latitude,
+    params.longitude,
+  );
+  const initialLatitude = initialCoordinates?.latitude ?? INITIAL_CENTER.lat;
+  const initialLongitude = initialCoordinates?.longitude ?? INITIAL_CENTER.lng;
+  const initialZoom = initialCoordinates ? 16 : 13;
 
   const [confirming, setConfirming] = useState(false);
   const [locating, setLocating] = useState(false);
@@ -79,8 +93,8 @@ export default function LocationMapWebScreen() {
         }
 
         map = new library.Map(container, {
-          center: INITIAL_CENTER,
-          zoom: 13,
+          center: { lat: initialLatitude, lng: initialLongitude },
+          zoom: initialZoom,
           zoomControl: false,
           mapTypeControl: false,
           streetViewControl: false,
@@ -118,7 +132,7 @@ export default function LocationMapWebScreen() {
       userMarkerRef.current?.setMap(null);
       userMarkerRef.current = null;
     };
-  }, []);
+  }, [initialLatitude, initialLongitude, initialZoom, target]);
 
   const moveToCurrentLocation = async () => {
     if (!navigator.geolocation) {
@@ -212,7 +226,8 @@ export default function LocationMapWebScreen() {
         router.dismissTo({
           pathname: '/route-preview',
           params: {
-            category: selectedCategoryParam ?? selectedCategory,
+            category: selectedCategoryParam ??
+              (typeof params.category === 'string' ? params.category : selectedCategory),
             serviceTypeCode: selectedServiceTypeCode,
             ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
             ...(typeof params.scheduledAt === 'string'
@@ -225,6 +240,21 @@ export default function LocationMapWebScreen() {
         });
       } else if (params.returnTo === 'ride-selection') {
         router.dismissTo({ pathname: '/route-preview' });
+      } else if (
+        params.returnTo === 'category-location' &&
+        !hasValidMapCoordinates(target === 'pickup' ? drop : pickup)
+      ) {
+        router.replace({
+          pathname: '/location-search',
+          params: {
+            target: target === 'pickup' ? 'drop' : 'pickup',
+            category: typeof params.category === 'string' ? params.category : selectedCategory,
+            ...(typeof params.locationContext === 'string'
+              ? { locationContext: params.locationContext }
+              : {}),
+            returnTo: 'category-location',
+          },
+        });
       } else {
         router.dismiss(2);
       }
@@ -346,17 +376,18 @@ const styles = StyleSheet.create({
     transform: [{ translateY: -18 }],
   },
   currentLocationButton: {
-    position: 'absolute',
-    right: 72,
-    bottom: spacing.md,
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 24,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
+  position: 'absolute',
+  right: 7,        // Adjust horizontally on this screen only
+  bottom: 20, // Adjust vertically on this screen only
+  zIndex: 10,
+  width: 48,
+  height: 48,
+  alignItems: 'center',
+  justifyContent: 'center',
+  borderRadius: 24,
+  backgroundColor: colors.white,
+  borderWidth: 1,
+  borderColor: '#E5E7EB',
   },
   mapMessage: {
     position: 'absolute',

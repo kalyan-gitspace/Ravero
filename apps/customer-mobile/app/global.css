@@ -42,6 +42,20 @@ body {
   background: #ffffff;
 }
 
+#location-search-input,
+#location-search-input:focus,
+#location-search-input:focus-visible {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+#ravero-google-route-map .gm-style-cc > div:first-child > div {
+  background-color: transparent !important;
+}
+
 @media (max-width: 430px) {
   body {
     background: #ffffff;

@@ -95,6 +95,7 @@ const SHEET_DRAG = {
 } as const;
 
 const SHEET_HEADER_HEIGHT_FALLBACK = 64;
+const SHEET_TOP_CORNER_RADIUS = 18;
 
 const TOP_CONTROL_SHADOW = {
   shadowColor: RIDE_GLASS.shadowColor,
@@ -151,6 +152,20 @@ function calculateMiddleSheetTop(
 
 const rideProducts: RideProduct[] = [
   {
+    code: 'BIKE',
+    category: 'Bike',
+    name: 'Bike',
+    detail: 'Fare not configured',
+    image: require('../assets/category-bike.jpeg'),
+  },
+  {
+    code: 'SCOOTY',
+    category: 'Scooty',
+    name: 'Scooty',
+    detail: 'Fare not configured',
+    image: require('../assets/category-scooty.png'),
+  },
+  {
     code: 'AUTO',
     category: 'Auto',
     name: 'Auto',
@@ -200,18 +215,25 @@ const rideProducts: RideProduct[] = [
     image: require('../assets/category-cab.jpeg'),
   },
   {
-    code: 'RENTALS',
-    category: 'Rentals',
-    name: 'Rentals',
-    detail: 'Choose from six rental Cab types',
-    image: require('../assets/category-rentals.jpeg'),
-  },
-  {
     code: 'SCHEDULE',
     category: 'Schedule',
     name: 'Schedule',
     detail: 'Choose a future date and time',
     image: require('../assets/category-schedule.jpeg'),
+  },
+  {
+    code: 'ENGAGE',
+    category: 'Engage',
+    name: 'Engage',
+    detail: 'Fare not configured',
+    image: require('../assets/category-engage.png'),
+  },
+  {
+    code: 'RENTALS',
+    category: 'Rentals',
+    name: 'Rentals',
+    detail: 'Choose from six rental Cab types',
+    image: require('../assets/category-rentals.jpeg'),
   },
   {
     code: 'TRANSPORT',
@@ -553,6 +575,13 @@ export function RoutePreviewScreen() {
     categoryCardHeight,
     locationHeaderHeight,
   );
+  const mapAreaHeight = useMemo(
+    () =>
+      Platform.OS === 'web'
+        ? Animated.add(sheetTop, SHEET_TOP_CORNER_RADIUS)
+        : collapsedSheetTop + SHEET_TOP_CORNER_RADIUS,
+    [collapsedSheetTop, sheetTop],
+  );
   const breakdownProduct = breakdownProductCode
     ? rideProducts.find((product) => product.code === breakdownProductCode) ?? null
     : null;
@@ -567,7 +596,10 @@ export function RoutePreviewScreen() {
   ) ?? [];
   const displayedProducts = rentalSelectionOnly
     ? rideProducts.filter((product) => product.code.startsWith('CAB_'))
-    : rideProducts;
+    : rideProducts.filter(
+        // Keep legacy product definitions intact but out of the active selector.
+        (product) => product.code !== 'MACHINERY' && product.code !== 'OUTSTATION',
+      );
   const openPointsModal = (serviceTypeCode: RideServiceTypeCode) => {
     setPointsModalServiceType(serviceTypeCode);
     setPointsBalanceError(null);
@@ -1060,6 +1092,7 @@ export function RoutePreviewScreen() {
         target,
         returnTo: 'ride-selection',
         category: selectedCategory,
+        locationContext: 'edit_existing_locations',
         ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
         ...(scheduledAt ? { scheduledAt } : {}),
         ...(rescheduleBookingId ? { rescheduleBookingId } : {}),
@@ -1375,7 +1408,7 @@ export function RoutePreviewScreen() {
         <Animated.View
           style={[
             styles.mapArea,
-            { height: Platform.OS === 'web' ? sheetTop : collapsedSheetTop },
+            { height: mapAreaHeight },
           ]}
         >
           <BlurTargetView ref={mapBlurTarget} style={StyleSheet.absoluteFill}>
@@ -1386,6 +1419,7 @@ export function RoutePreviewScreen() {
                 origin={pickup}
                 originLabel={pickup.label}
                 route={selectedRoute}
+                locationButtonBottomOffset={SHEET_TOP_CORNER_RADIUS}
               />
             ) : (
               <View style={styles.mapLoading}>
@@ -1548,15 +1582,22 @@ export function RoutePreviewScreen() {
                     const isSelected = selectedServiceTypeCode === product.code;
                     const isScheduleAction = product.code === 'SCHEDULE';
                     const isRentalAction = product.code === 'RENTALS';
+                    const isUnpricedService =
+                      product.code === 'BIKE' ||
+                      product.code === 'SCOOTY' ||
+                      product.code === 'ENGAGE';
                     const supported =
                       isSupportedRideCategory(product.code) ||
                       isScheduleAction ||
                       isRentalAction;
+                    const selectable = supported || isUnpricedService;
                     const productEstimate = estimates[product.code];
                     const productError = isRentalAction
                       ? rentalStartingFareError
                       : estimateErrors[product.code];
-                    const productFare = isRentalAction
+                    const productFare = isUnpricedService
+                      ? 'Fare not configured'
+                      : isRentalAction
                       ? !hasBothLocations
                         ? 'Select pickup and drop-off'
                         : rentalStartingEstimate
@@ -1591,14 +1632,14 @@ export function RoutePreviewScreen() {
                         style={[
                           styles.productCard,
                           isSelected && styles.productCardSelected,
-                          !supported && styles.productCardUnavailable,
+                          !selectable && styles.productCardUnavailable,
                         ]}
                       >
                         <Pressable
                           accessibilityLabel={`${product.name}, ${productFare}`}
                           accessibilityRole="radio"
-                          accessibilityState={{ disabled: !supported, selected: isSelected }}
-                          disabled={!supported}
+                          accessibilityState={{ disabled: !selectable, selected: isSelected }}
+                          disabled={!selectable}
                           onPress={() => {
                             if (isRentalAction) {
                               selectCategory('Rentals');
@@ -1625,6 +1666,8 @@ export function RoutePreviewScreen() {
                                   transform: [
                                     {
                                       scale: ({
+                                        BIKE: 1.30,
+                                        SCOOTY: 1.30,    
                                         AUTO: 1.20,
                                         CAB_ECO_NON_AC: 1.10,
                                         CAB_ECO_AC: 1.10,
@@ -1649,7 +1692,7 @@ export function RoutePreviewScreen() {
                             <Text style={styles.productDetail}>
                               {rentalSelectionOnly && productEstimate?.rental
                                 ? `₹${productEstimate.rentalRatePerKm?.toFixed(2)}/km · ₹${productEstimate.waitingRatePerMinute?.toFixed(2)}/min waiting${(productEstimate.titaniumDiscountAmount ?? 0) > 0 ? ` · Ti Points −${money(productEstimate.titaniumDiscountAmount ?? 0)}` : ''}`
-                                : supported ? product.detail : 'Coming Soon'}
+                                : isUnpricedService ? product.detail : supported ? product.detail : 'Coming Soon'}
                             </Text>
                           </View>
                           <View style={styles.productPrice}>
@@ -2100,6 +2143,7 @@ const styles = StyleSheet.create({
     top: 0,
     right: 0,
     left: 0,
+    zIndex: 0,
     overflow: 'hidden',
     backgroundColor: colors.greyLight,
   },
@@ -2122,8 +2166,8 @@ const styles = StyleSheet.create({
     left: 0,
     zIndex: 4,
     overflow: 'hidden',
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
+    borderTopLeftRadius: SHEET_TOP_CORNER_RADIUS,
+    borderTopRightRadius: SHEET_TOP_CORNER_RADIUS,
     backgroundColor: colors.white,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: -4 },
@@ -2293,11 +2337,13 @@ const styles = StyleSheet.create({
     lineHeight: 12,
   },
   productPrice: {
-    maxWidth: 128,
+    width: 128,
+    maxWidth: '42%',
     alignItems: 'flex-end',
     gap: spacing.xs,
   },
   productPriceTop: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',

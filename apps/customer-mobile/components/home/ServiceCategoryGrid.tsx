@@ -33,6 +33,20 @@ const categories: {
   imageOffsetY?: number;
 }[] = [
   {
+    name: 'Bike',
+    image: require('../../assets/category-bike.jpeg'),
+    imageScale: 1.18,
+    imageOffsetX: 0,
+    imageOffsetY: 0,
+  },
+  {
+    name: 'Scooty',
+    image: require('../../assets/category-scooty.png'),
+    imageScale: 1.18,
+    imageOffsetX: 0,
+    imageOffsetY: 0,
+  },
+  {
     name: 'Auto',
     image: require('../../assets/category-auto.jpeg'),
     imageScale: 1.18,
@@ -47,16 +61,23 @@ const categories: {
     imageOffsetY: 0,
   },
   {
-    name: 'Rentals',
-    image: require('../../assets/category-rentals.jpeg'),
-    imageScale: 1.75,
+    name: 'Schedule',
+    image: require('../../assets/category-schedule.jpeg'),
+    imageScale: 1.8,
     imageOffsetX: 0,
     imageOffsetY: 0,
   },
   {
-    name: 'Schedule',
-    image: require('../../assets/category-schedule.jpeg'),
-    imageScale: 1.8,
+    name: 'Engage',
+    image: require('../../assets/category-engage.png'),
+    imageScale: 1.18,
+    imageOffsetX: 0,
+    imageOffsetY: 0,
+  },
+  {
+    name: 'Rentals',
+    image: require('../../assets/category-rentals.jpeg'),
+    imageScale: 1.75,
     imageOffsetX: 0,
     imageOffsetY: 0,
   },
@@ -67,20 +88,7 @@ const categories: {
     imageOffsetX: 0,
     imageOffsetY: 0,
   },
-  {
-    name: 'Machinery',
-    image: require('../../assets/category-machinery.png'),
-    imageScale: 1.8,
-    imageOffsetX: -1,
-    imageOffsetY: 1,
-  },
-  {
-    name: 'Outstation',
-    image: require('../../assets/category-outstation.png'),
-    imageScale: 1.85,
-    imageOffsetX: 0,
-    imageOffsetY: 0,
-  },
+  // Machinery and Outstation remain implemented but are hidden from this grid.
 ];
 
 interface ServiceCategoryGridProps {
@@ -134,6 +142,9 @@ export function ServiceCategoryGrid({
         position.setValue({ x, y });
         updateIndicatorSize(width, height);
         hasPositionedIndicator.current = true;
+      } else {
+        position.setValue({ x, y });
+        updateIndicatorSize(width, height);
       }
     },
     [layouts, position, selected, updateIndicatorSize],

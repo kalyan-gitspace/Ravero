@@ -1,7 +1,7 @@
 import * as Location from 'expo-location';
 import { ArrowLeft, MapPin } from 'lucide-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import MapView, { PROVIDER_GOOGLE, type Region } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -13,6 +13,7 @@ import { customerApi } from '../src/api/client';
 import type { LocationTarget } from '../src/location/types';
 import { saveRecentLocation } from '../src/location/recentLocations';
 import { hasValidMapCoordinates, resolveMapSelection } from '../src/location/mapSelectionConfirmation';
+import { getInitialMapCoordinates } from '../src/location/mapCamera';
 import { RIDE_CATEGORIES } from '../src/booking/rideSelection';
 import { LiveLocationIcon } from '../components/location/LiveLocationIcon';
 
@@ -27,11 +28,14 @@ export default function LocationMapScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
     target?: string;
+    locationContext?: string;
     category?: string;
     returnTo?: string;
     stops?: string;
     scheduledAt?: string;
     rescheduleBookingId?: string;
+    latitude?: string | string[];
+    longitude?: string | string[];
   }>();
   const target: LocationTarget = params.target === 'drop' ? 'drop' : 'pickup';
   const { pickup, drop, selectLocation } = useLocationSelection();
@@ -41,10 +45,43 @@ export default function LocationMapScreen() {
     selectCategory,
   } = useBookingSelection();
   const mapRef = useRef<MapView>(null);
-  const [center, setCenter] = useState({ latitude: INITIAL_REGION.latitude, longitude: INITIAL_REGION.longitude });
+  const initialCoordinates = getInitialMapCoordinates(
+    target,
+    pickup,
+    drop,
+    params.latitude,
+    params.longitude,
+  );
+  const initialRegion: Region = initialCoordinates
+    ? {
+        ...initialCoordinates,
+        latitudeDelta: 0.01,
+        longitudeDelta: 0.01,
+      }
+    : INITIAL_REGION;
+  const [center, setCenter] = useState({
+    latitude: initialRegion.latitude,
+    longitude: initialRegion.longitude,
+  });
   const [confirming, setConfirming] = useState(false);
   const [locating, setLocating] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const region: Region = {
+      latitude: initialRegion.latitude,
+      longitude: initialRegion.longitude,
+      latitudeDelta: initialRegion.latitudeDelta,
+      longitudeDelta: initialRegion.longitudeDelta,
+    };
+    mapRef.current?.animateToRegion(region, 0);
+  }, [
+    initialRegion.latitude,
+    initialRegion.latitudeDelta,
+    initialRegion.longitude,
+    initialRegion.longitudeDelta,
+    target,
+  ]);
 
   const moveToCurrentLocation = async () => {
     setLocating(true);
@@ -108,6 +145,21 @@ export default function LocationMapScreen() {
       if (confirmation.destination === 'return-to-existing-flow') {
         if (params.returnTo === 'ride-selection') {
           router.dismissTo({ pathname: '/route-preview' });
+        } else if (
+          params.returnTo === 'category-location' &&
+          !hasValidMapCoordinates(target === 'pickup' ? drop : pickup)
+        ) {
+          router.replace({
+            pathname: '/location-search',
+            params: {
+              target: target === 'pickup' ? 'drop' : 'pickup',
+              category: typeof params.category === 'string' ? params.category : selectedCategory,
+              ...(typeof params.locationContext === 'string'
+                ? { locationContext: params.locationContext }
+                : {}),
+              returnTo: 'category-location',
+            },
+          });
         } else {
           router.dismiss(2);
         }
@@ -115,7 +167,8 @@ export default function LocationMapScreen() {
         router.dismissTo({
           pathname: '/route-preview',
           params: {
-            category: selectedCategoryParam ?? selectedCategory,
+            category: selectedCategoryParam ??
+              (typeof params.category === 'string' ? params.category : selectedCategory),
             serviceTypeCode: selectedServiceTypeCode,
             ...(typeof params.stops === 'string' ? { stops: params.stops } : {}),
             ...(typeof params.scheduledAt === 'string'
@@ -146,7 +199,7 @@ export default function LocationMapScreen() {
         <MapView
           ref={mapRef}
           provider={PROVIDER_GOOGLE}
-          initialRegion={INITIAL_REGION}
+          initialRegion={initialRegion}
           showsUserLocation
           showsMyLocationButton={false}
           userLocationAnnotationTitle="Your location"
