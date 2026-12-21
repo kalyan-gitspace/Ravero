@@ -8,7 +8,8 @@ export interface RouteCoordinates {
 export function createMapRouteRequest(
   origin: Pick<SelectedLocation, 'latitude' | 'longitude'>,
   destination: Pick<SelectedLocation, 'latitude' | 'longitude'>,
-): { origin: RouteCoordinates; destination: RouteCoordinates } {
+  stops: RouteCoordinates[] = [],
+): { origin: RouteCoordinates; destination: RouteCoordinates; stops?: RouteCoordinates[] } {
   return {
     origin: {
       latitude: origin.latitude,
@@ -18,5 +19,6 @@ export function createMapRouteRequest(
       latitude: destination.latitude,
       longitude: destination.longitude,
     },
+    ...(stops.length > 0 ? { stops } : {}),
   };
 }

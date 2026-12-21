@@ -20,8 +20,8 @@ const categories: {
   category: RideCategory;
   image: number;
 }[] = [
-  { title: 'Bike', detail: 'Fare not configured', code: 'BIKE', category: 'Bike', image: require('../../assets/category-bike.jpeg') },
-  { title: 'Scooty', detail: 'Fare not configured', code: 'SCOOTY', category: 'Scooty', image: require('../../assets/category-scooty.png') },
+  { title: 'Bike', detail: '₹28 first 2 km · ₹7/km to 10 km · ₹8/km to 15 km · ₹8.50/km after', code: 'BIKE', category: 'Bike', image: require('../../assets/category-bike.jpeg') },
+  { title: 'Scooty', detail: '₹32 first 2 km · ₹11/km, then ₹9/km', code: 'SCOOTY', category: 'Scooty', image: require('../../assets/category-scooty.png') },
   { title: 'Auto', detail: 'Three-wheeler rides', code: 'AUTO', category: 'Auto', image: require('../../assets/category-auto.jpeg') },
   { title: 'Ravero-Eco Non AC', detail: 'Cab · Non AC', code: 'CAB_ECO_NON_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
   { title: 'Ravero-Eco AC', detail: 'Cab · AC', code: 'CAB_ECO_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
@@ -31,7 +31,7 @@ const categories: {
   { title: 'Ravero-XL AC', detail: 'Cab · Extra space · AC', code: 'CAB_XL_AC', category: 'Cab', image: require('../../assets/category-cab.jpeg') },
   { title: 'Schedule', detail: 'Choose a future date and time', code: 'SCHEDULE', category: 'Schedule', image: require('../../assets/category-schedule.jpeg') },
   { title: 'Engage', detail: 'Fare not configured', code: 'ENGAGE', category: 'Engage', image: require('../../assets/category-engage.png') },
-  { title: 'Rentals', detail: 'Choose from six Cab rental types', code: 'RENTALS', category: 'Rentals', image: require('../../assets/category-rentals.jpeg') },
+  { title: 'Rentals', detail: 'Three AC Cab rental types', code: 'RENTALS', category: 'Rentals', image: require('../../assets/category-rentals.jpeg') },
   { title: 'Transport', detail: 'Commercial transport', code: 'TRANSPORT', category: 'Transport', image: require('../../assets/category-transport.jpeg') },
   // { title: 'Machinery', detail: 'Specialised vehicle service', code: 'MACHINERY', category: 'Machinery', image: require('../../assets/category-machinery.png') },
   // { title: 'Outstation', detail: 'Intercity travel', code: 'OUTSTATION', category: 'Outstation', image: require('../../assets/category-outstation.png') },
@@ -63,7 +63,7 @@ export default function CategoriesScreen() {
 
   const selectCategoryFromCard = (category: typeof categories[number]) => {
     if (category.category === 'Rentals') {
-      selectRentalServiceType('CAB_ECO_NON_AC');
+      selectRentalServiceType('CAB_ECO_AC');
     } else {
       selectServiceType(category.code);
     }

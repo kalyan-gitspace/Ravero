@@ -45,7 +45,7 @@ export default function ScheduleRideScreen() {
     fareRouteQuote,
     titaniumPointsByServiceType,
     rentalMode,
-    rentalTripType,
+    rentalPackageHours,
     setScheduledAt,
   } = useBookingSelection();
   const { refreshBalance } = useTitaniumBalance();
@@ -151,7 +151,7 @@ export default function ScheduleRideScreen() {
           : [],
         value,
         rentalMode,
-        rentalTripType,
+        rentalPackageHours,
       );
       if (!request) throw new Error('This ride category is not available.');
       const titaniumPoints = titaniumPointsByServiceType[selectedServiceTypeCode] ?? 0;

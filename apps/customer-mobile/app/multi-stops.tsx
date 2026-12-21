@@ -21,7 +21,6 @@ export default function MultipleStopsScreen() {
       if (
         Array.isArray(savedStops) &&
         savedStops.length > 0 &&
-        savedStops.length <= 3 &&
         savedStops.every(
           (stop): stop is string => typeof stop === 'string' && stop.trim().length > 0,
         )
@@ -70,18 +69,18 @@ export default function MultipleStopsScreen() {
           </View>
         ))}
         <Pressable
-          disabled={stops.length >= 3}
+          disabled={false}
           onPress={() => {
             setStops((current) => [...current, '']);
             setSaved(false);
           }}
-          style={[styles.addButton, stops.length >= 3 && styles.addDisabled]}
+          style={styles.addButton}
         >
           <Icon icon={Plus} size={17} />
           <Text style={styles.addText}>Add another stop</Text>
         </Pressable>
         <Text style={styles.disclaimer}>
-          Up to three stops can be attached to a development booking request. No route is calculated.
+          Add unlimited stops to your rental route.
         </Text>
         <Pressable
           disabled={stops.some((stop) => !stop.trim())}

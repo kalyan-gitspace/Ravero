@@ -24,6 +24,7 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly code: string,
+    readonly details?: { field: string; message: string }[],
   ) {
     super(message);
     this.name = 'ApiError';
@@ -219,12 +220,13 @@ class CustomerApiClient {
   async computeRoute(
     origin: Pick<SelectedLocation, 'latitude' | 'longitude'>,
     destination: Pick<SelectedLocation, 'latitude' | 'longitude'>,
+    stops: Pick<SelectedLocation, 'latitude' | 'longitude'>[] = [],
   ): Promise<MapRoute[]> {
     const result = await this.request<{
       routes: MapRoute[];
     }>('/api/v1/maps/route', {
       method: 'POST',
-      body: JSON.stringify(createMapRouteRequest(origin, destination)),
+      body: JSON.stringify(createMapRouteRequest(origin, destination, stops)),
     });
     return result.routes;
   }
@@ -407,7 +409,9 @@ class CustomerApiClient {
                 ? 'RAVERO is temporarily unavailable. Please try again shortly.'
                 : 'The request could not be completed.');
       throw new ApiError(
-        message,
+        error?.details?.length
+          ? `${message} ${error.details.map((detail) => `${detail.field}: ${detail.message}`).join('; ')}`
+          : message,
         response.status,
         error?.code ??
           (response.status === 401
@@ -419,6 +423,7 @@ class CustomerApiClient {
                 : response.status >= 500
                   ? 'SERVER_ERROR'
                   : 'REQUEST_FAILED'),
+        error?.details,
       );
     }
 

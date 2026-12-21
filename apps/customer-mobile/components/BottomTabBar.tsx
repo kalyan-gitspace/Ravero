@@ -6,35 +6,74 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing } from '@ravero/design-tokens';
 import { Icon } from './Icon';
 
+type NavigationTabId = 'home' | 'categories' | 'bookings' | 'profile';
+
 const tabs = [
-  { label: 'Home', path: '/(tabs)', icon: House, selectedPath: '/' },
-  { label: 'Categories', path: '/(tabs)/categories', icon: LayoutGrid, selectedPath: '/categories' },
-  { label: 'Bookings', path: '/(tabs)/bookings', icon: CalendarDays, selectedPath: '/bookings' },
-  { label: 'Profile', path: '/(tabs)/profile', icon: CircleUserRound, selectedPath: '/profile' },
+  { id: 'home', label: 'Home', path: '/(tabs)', icon: House, selectedPath: '/' },
+  {
+    id: 'categories',
+    label: 'Categories',
+    path: '/(tabs)/categories',
+    icon: LayoutGrid,
+    selectedPath: '/categories',
+  },
+  {
+    id: 'bookings',
+    label: 'Bookings',
+    path: '/(tabs)/bookings',
+    icon: CalendarDays,
+    selectedPath: '/bookings',
+  },
+  {
+    id: 'profile',
+    label: 'Profile',
+    path: '/(tabs)/profile',
+    icon: CircleUserRound,
+    selectedPath: '/profile',
+  },
 ] as const;
+
+const NAV_SELECTION_OFFSETS: Record<NavigationTabId, { x: number; y: number }> = {
+  home: { x: 0, y: 0 },
+  categories: { x: 0, y: 0 },
+  bookings: { x: 0, y: 0 },
+  profile: { x: 0, y: 0 },
+};
 
 export function BottomTabBar() {
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
-  const [containerWidth, setContainerWidth] = useState(0);
+  const [tabPositions, setTabPositions] = useState<
+    Partial<Record<NavigationTabId, { x: number; width: number }>>
+  >({});
   const [movingX] = useState(() => new Animated.Value(0));
-  const selectedIndex = tabs.findIndex((tab) =>
+  const [movingY] = useState(() => new Animated.Value(0));
+  const selectedTab = tabs.find((tab) =>
     tab.selectedPath === '/'
       ? pathname === '/' || pathname === tab.path
       : pathname === tab.selectedPath || pathname.startsWith(`${tab.selectedPath}/`),
   );
+  const selectedPosition = selectedTab ? tabPositions[selectedTab.id] : undefined;
 
   useEffect(() => {
-    if (containerWidth <= 0 || selectedIndex < 0) return;
-    const tabWidth = containerWidth / tabs.length;
-    Animated.timing(movingX, {
-      toValue: tabWidth * selectedIndex + (tabWidth - 42) / 2,
-      duration: 360,
-      easing: Easing.bezier(0.22, 1, 0.36, 1),
-      useNativeDriver: true,
-    }).start();
-  }, [containerWidth, movingX, selectedIndex]);
+    if (!selectedTab || !selectedPosition) return;
+    const offset = NAV_SELECTION_OFFSETS[selectedTab.id];
+    Animated.parallel([
+      Animated.timing(movingX, {
+        toValue: selectedPosition.x + (selectedPosition.width - 42) / 2 + offset.x,
+        duration: 360,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+        useNativeDriver: true,
+      }),
+      Animated.timing(movingY, {
+        toValue: offset.y,
+        duration: 360,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [movingX, movingY, selectedPosition, selectedTab]);
 
   return (
     <View
@@ -42,23 +81,19 @@ export function BottomTabBar() {
       nativeID="customer-tab-bar-positioner"
       style={[styles.positioner, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}
     >
-      <View
-        nativeID="customer-tab-bar-container"
-        onLayout={(event) => setContainerWidth(event.nativeEvent.layout.width)}
-        style={styles.container}
-      >
+      <View nativeID="customer-tab-bar-container" style={styles.container}>
         <View style={styles.tabs}>
-          {containerWidth > 0 ? (
+          {selectedPosition ? (
             <Animated.View
               pointerEvents="none"
-              style={[styles.movingIndicator, { transform: [{ translateX: movingX }] }]}
+              style={[
+                styles.movingIndicator,
+                { transform: [{ translateX: movingX }, { translateY: movingY }] },
+              ]}
             />
           ) : null}
           {tabs.map((tab) => {
-            const selected =
-              tab.selectedPath === '/'
-                ? pathname === '/' || pathname === tab.path
-                : pathname === tab.selectedPath || pathname.startsWith(`${tab.selectedPath}/`);
+            const selected = selectedTab === tab;
 
             return (
               <Pressable
@@ -66,6 +101,14 @@ export function BottomTabBar() {
                 accessibilityState={{ selected }}
                 key={tab.path}
                 onPress={() => router.replace(tab.path)}
+                onLayout={(event) => {
+                  const { x, width } = event.nativeEvent.layout;
+                  setTabPositions((current) => {
+                    const previous = current[tab.id];
+                    if (previous?.x === x && previous.width === width) return current;
+                    return { ...current, [tab.id]: { x, width } };
+                  });
+                }}
                 style={styles.tab}
               >
                 <View style={[styles.indicator, selected && styles.indicatorSelected]}>

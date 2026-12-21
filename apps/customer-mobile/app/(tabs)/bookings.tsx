@@ -43,10 +43,12 @@ import {
   type RideRating,
 } from '../../src/ratings/rideRatings';
 
-type VehicleCategoryFilter = 'All' | 'Auto' | 'Car' | 'Rentals';
+type VehicleCategoryFilter = 'All' | 'Bike' | 'Scooty' | 'Auto' | 'Car' | 'Rentals';
 
-const categoryOptions: VehicleCategoryFilter[] = ['All', 'Auto', 'Car', 'Rentals'];
+const categoryOptions: VehicleCategoryFilter[] = ['All', 'Bike', 'Scooty', 'Auto', 'Car', 'Rentals'];
 const rideServiceTypeCodes: RideServiceTypeCode[] = [
+  'BIKE',
+  'SCOOTY',
   'AUTO',
   'CAB_ECO_NON_AC',
   'CAB_ECO_AC',
@@ -63,6 +65,8 @@ function isRideServiceTypeCode(code: string): code is RideServiceTypeCode {
 function matchesCategoryFilter(booking: CustomerBooking, filter: VehicleCategoryFilter): boolean {
   if (filter === 'All') return true;
   const code = booking.serviceType.code.toUpperCase();
+  if (filter === 'Bike') return code === 'BIKE';
+  if (filter === 'Scooty') return code === 'SCOOTY';
   if (filter === 'Auto') return code === 'AUTO';
   if (filter === 'Car') return code === 'CAB' || code.startsWith('CAB_');
   if (filter === 'Rentals') return code === 'RENTALS';
@@ -72,6 +76,8 @@ function matchesCategoryFilter(booking: CustomerBooking, filter: VehicleCategory
 function getBookingServiceName(booking: CustomerBooking): string {
   const code = booking.serviceType.code.toUpperCase();
   const names: Record<string, string> = {
+    BIKE: 'Bike',
+    SCOOTY: 'Scooty',
     AUTO: 'Auto',
     CAB_ECO_NON_AC: 'Ravero-Eco Non AC',
     CAB_ECO_AC: 'Ravero-Eco AC',
@@ -133,7 +139,7 @@ export default function BookingsScreen() {
     selectServiceType,
     selectRentalServiceType,
     setScheduledAt,
-    setRentalTripType,
+    setRentalPackageHours,
   } = useBookingSelection();
   const { refreshBalance } = useTitaniumBalance();
 
@@ -266,7 +272,7 @@ export default function BookingsScreen() {
   const historyRides = categoryFilteredBookings.filter((b) => !isCurrentBooking(b));
 
   const handleBookAgain = (booking: CustomerBooking) => {
-    if (getBookingServiceName(booking) === 'Ride') {
+    if (!isRideServiceTypeCode(booking.serviceType.code)) {
       setError('This ride category is no longer available. Choose an active service category instead.');
       return;
     }
@@ -293,11 +299,7 @@ export default function BookingsScreen() {
       selectLocation('drop', dropLoc);
     }
 
-    // Map service code to category name
-    const code = booking.serviceType.code.toUpperCase();
-    let categoryName = 'Auto';
-    if (code === 'CAB' || code.startsWith('CAB_')) categoryName = 'Cab';
-    else if (code === 'RENTALS') categoryName = 'Rentals';
+    const categoryName = getRideCategoryForServiceType(booking.serviceType.code);
 
     router.replace({
       pathname: '/(tabs)',
@@ -393,7 +395,7 @@ export default function BookingsScreen() {
     selectLocation('drop', dropLocation);
     if (booking.rental) selectRentalServiceType(booking.serviceType.code);
     else selectServiceType(booking.serviceType.code);
-    setRentalTripType(booking.rentalTripType);
+    setRentalPackageHours(booking.fareEstimate.rentalPackageHours ?? 2);
     setScheduledAt(booking.scheduledAt);
     setDetailsModalBooking(null);
     router.push({
@@ -754,9 +756,9 @@ export default function BookingsScreen() {
                   </View>
                   {detailsModalBooking.rental ? (
                     <View style={styles.fareBreakdownRow}>
-                      <Text style={styles.fareBreakdownLabel}>Rental journey</Text>
+                      <Text style={styles.fareBreakdownLabel}>Selected package</Text>
                       <Text style={styles.fareBreakdownValue}>
-                        {detailsModalBooking.rentalTripType === 'ROUND_TRIP' ? 'Round trip' : 'One way'}
+                        {detailsModalBooking.fareEstimate.rentalPackageHours ?? 2} Hours
                       </Text>
                     </View>
                   ) : null}
@@ -784,15 +786,50 @@ export default function BookingsScreen() {
 
                 <View style={styles.detailCard}>
                   <Text style={styles.detailSectionTitle}>Price breakdown</Text>
-                  <Text style={styles.detailDistanceLabel}>
-                    Fare for {detailsModalBooking.fareEstimate.distanceKm.toFixed(2)} km ride
-                  </Text>
-                  {detailsModalBooking.fareEstimate.distanceBreakdown?.map((item, index) => (
+                  {detailsModalBooking.rental ? (
+                    <>
+                      <Text style={styles.detailDistanceLabel}>
+                        {detailsModalBooking.fareEstimate.rentalPackageHours ?? 2} Hours · {detailsModalBooking.fareEstimate.rentalIncludedKm ?? ((detailsModalBooking.fareEstimate.rentalPackageHours ?? 2) * 10)} km included
+                      </Text>
+                      <View style={styles.fareBreakdownRow}>
+                        <Text style={styles.fareBreakdownLabel}>Recorded waiting duration</Text>
+                        <Text style={styles.fareBreakdownValue}>
+                          {Math.ceil(detailsModalBooking.waitingSessions.reduce((total, session) =>
+                            total + (session.durationSeconds ?? 0), 0) / 60)} min
+                        </Text>
+                      </View>
+                      <View style={styles.fareBreakdownRow}>
+                        <Text style={styles.fareBreakdownLabel}>Package fare</Text>
+                        <Text style={styles.fareBreakdownValue}>₹ {((detailsModalBooking.fareEstimate.rentalPackageFare ?? 0)).toFixed(2)}</Text>
+                      </View>
+                      {(detailsModalBooking.fareEstimate.extraDistanceAmount ?? 0) > 0 ? (
+                        <View style={styles.fareBreakdownRow}>
+                          <Text style={styles.fareBreakdownLabel}>
+                            Extra distance · {(detailsModalBooking.fareEstimate.extraDistanceKm ?? 0).toFixed(2)} km at ₹{detailsModalBooking.fareEstimate.rentalRatePerKm?.toFixed(2)}/km
+                          </Text>
+                          <Text style={styles.fareBreakdownValue}>₹ {(detailsModalBooking.fareEstimate.extraDistanceAmount ?? 0).toFixed(2)}</Text>
+                        </View>
+                      ) : null}
+                      {(detailsModalBooking.fareEstimate.extraTimeAmount ?? 0) > 0 ? (
+                        <View style={styles.fareBreakdownRow}>
+                          <Text style={styles.fareBreakdownLabel}>
+                            Extra time · {detailsModalBooking.fareEstimate.extraTimeMinutes ?? 0} min at ₹{detailsModalBooking.fareEstimate.waitingRatePerMinute?.toFixed(2)}/min
+                          </Text>
+                          <Text style={styles.fareBreakdownValue}>₹ {(detailsModalBooking.fareEstimate.extraTimeAmount ?? 0).toFixed(2)}</Text>
+                        </View>
+                      ) : null}
+                    </>
+                  ) : (
+                    <Text style={styles.detailDistanceLabel}>
+                      Fare for {detailsModalBooking.fareEstimate.distanceKm.toFixed(2)} km ride
+                    </Text>
+                  )}
+                  {!detailsModalBooking.rental ? detailsModalBooking.fareEstimate.distanceBreakdown?.map((item, index) => (
                     <View key={`${item.label}-${index}`} style={styles.fareBreakdownRow}>
                       <Text style={styles.fareBreakdownLabel}>{item.label}</Text>
                       <Text style={styles.fareBreakdownValue}>₹ {item.amount.toFixed(2)}</Text>
                     </View>
-                  ))}
+                  )) : null}
                   {detailsModalBooking.fareEstimate.timeAmount > 0 ? (
                     <View style={styles.fareBreakdownRow}>
                       <Text style={styles.fareBreakdownLabel}>Journey time</Text>
@@ -838,8 +875,7 @@ export default function BookingsScreen() {
                   <View style={styles.detailCard}>
                     <Text style={styles.detailSectionTitle}>Need the driver to wait?</Text>
                     <Text style={styles.detailDistanceLabel}>
-                      ₹{detailsModalBooking.fareEstimate.waitingRatePerMinute?.toFixed(2) ?? '—'} per minute.
-                      Charges apply only after the driver accepts.
+                      Waiting time is included in the selected package duration.
                     </Text>
                     {detailsModalBooking.waitingSessions.map((session) => (
                       <Text key={session.id} style={styles.fareBreakdownLabel}>

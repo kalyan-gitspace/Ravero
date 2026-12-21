@@ -24,7 +24,7 @@ export const defaultServiceTypeByCategory: Record<RideCategory, RideServiceTypeC
   Cab: 'CAB_ECO_NON_AC',
   Schedule: 'SCHEDULE',
   Engage: 'ENGAGE',
-  Rentals: 'CAB_ECO_NON_AC',
+  Rentals: 'CAB_ECO_AC',
   Transport: 'TRANSPORT',
   Machinery: 'MACHINERY',
   Outstation: 'OUTSTATION',

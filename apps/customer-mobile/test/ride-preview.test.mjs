@@ -11,6 +11,7 @@ import {
   selectShortestValidRoute,
 } from '../src/booking/ridePreview.ts';
 import {
+  defaultServiceTypeByCategory,
   getRideCategoryForServiceType,
   RIDE_CATEGORIES,
 } from '../src/booking/rideSelection.ts';
@@ -83,7 +84,8 @@ const estimate = {
   expiresAt: '2026-11-24T10:00:00.000Z',
 };
 
-test('active service categories retain their order and new services have independent IDs without fares', () => {
+test('active service categories retain their order and map to independent service codes', () => {
+  assert.equal(defaultServiceTypeByCategory.Rentals, 'CAB_ECO_AC');
   assert.deepEqual(RIDE_CATEGORIES, [
     'Bike',
     'Scooty',
@@ -95,13 +97,13 @@ test('active service categories retain their order and new services have indepen
     'Transport',
   ]);
 
-  for (const [serviceType, category] of [
-    ['BIKE', 'Bike'],
-    ['SCOOTY', 'Scooty'],
-    ['ENGAGE', 'Engage'],
+  for (const [serviceType, category, supported] of [
+    ['BIKE', 'Bike', true],
+    ['SCOOTY', 'Scooty', true],
+    ['ENGAGE', 'Engage', false],
   ]) {
     assert.equal(getRideCategoryForServiceType(serviceType), category);
-    assert.equal(isSupportedRideCategory(serviceType), false);
+    assert.equal(isSupportedRideCategory(serviceType), supported);
   }
 });
 
@@ -327,28 +329,35 @@ test('booking requests preserve full location details for the supported ride cat
   });
 });
 
-test('rental booking requests preserve the selected one-way or round-trip mode', () => {
-  const oneWay = createRideBookingRequest(
+test('Rental requests accept only Eco, Premium, and XL AC categories', () => {
+  assert.equal(createRideBookingRequest('CAB_ECO_AC', request.pickup, request.dropoff, [], undefined, true, 2)?.rental, true);
+  assert.equal(createRideBookingRequest('CAB_PREMIUM_AC', request.pickup, request.dropoff, [], undefined, true, 2)?.rental, true);
+  assert.equal(createRideBookingRequest('CAB_XL_AC', request.pickup, request.dropoff, [], undefined, true, 2)?.rental, true);
+  assert.equal(createRideBookingRequest('CAB_ECO_NON_AC', request.pickup, request.dropoff, [], undefined, true, 2), null);
+});
+
+test('rental booking requests preserve the selected hourly package', () => {
+  const twoHour = createRideBookingRequest(
     'CAB_ECO_AC',
     request.pickup,
     request.dropoff,
     [],
     undefined,
     true,
-    'ONE_WAY',
+    2,
   );
-  const roundTrip = createRideBookingRequest(
+  const sixHour = createRideBookingRequest(
     'CAB_ECO_AC',
     request.pickup,
     request.dropoff,
     [],
     undefined,
     true,
-    'ROUND_TRIP',
+    6,
   );
 
-  assert.equal(oneWay?.rentalTripType, 'ONE_WAY');
-  assert.equal(roundTrip?.rentalTripType, 'ROUND_TRIP');
+  assert.equal(twoHour?.rentalPackageHours, 2);
+  assert.equal(sixHour?.rentalPackageHours, 6);
 });
 
 test('same locations are detected by normalized coordinates rather than address text', () => {
@@ -441,11 +450,21 @@ test('map route requests strip location metadata rejected by the strict backend 
   });
 });
 
-test('configured Cab tariffs can be booked while categories without fares stay blocked', () => {
+test('Bike, Scooty and configured Cab tariffs can be booked while unpriced categories stay blocked', () => {
+  assert.equal(isSupportedRideCategory('BIKE'), true);
+  assert.equal(isSupportedRideCategory('SCOOTY'), true);
   assert.equal(isSupportedRideCategory('CAB_ECO_AC'), true);
   assert.equal(isSupportedRideCategory('CAB_PREMIUM_NON_AC'), true);
   assert.equal(isSupportedRideCategory('RENTALS'), false);
   assert.equal(createRideBookingRequest('RENTALS', request.pickup, request.dropoff, []), null);
+  assert.equal(
+    createRideBookingRequest('BIKE', request.pickup, request.dropoff, [])?.serviceTypeCode,
+    'BIKE',
+  );
+  assert.equal(
+    createRideBookingRequest('SCOOTY', request.pickup, request.dropoff, [])?.serviceTypeCode,
+    'SCOOTY',
+  );
   assert.equal(
     createRideBookingRequest('CAB_ECO_AC', request.pickup, request.dropoff, [])?.serviceTypeCode,
     'CAB_ECO_AC',

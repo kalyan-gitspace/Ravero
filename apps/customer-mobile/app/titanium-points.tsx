@@ -26,7 +26,7 @@ export default function TitaniumPointsScreen() {
     scheduledAt,
     fareRouteQuote,
     rentalMode,
-    rentalTripType,
+    rentalPackageHours,
     setTitaniumPointsForServiceType,
   } = useBookingSelection();
   const [balanceError, setBalanceError] = useState<string | null>(null);
@@ -47,7 +47,7 @@ export default function TitaniumPointsScreen() {
         [],
         scheduledAt ?? undefined,
         rentalMode,
-        rentalTripType,
+        rentalPackageHours,
       );
       if (!request) throw new Error('Choose a supported ride category to apply Titanium Points.');
 
@@ -119,7 +119,7 @@ export default function TitaniumPointsScreen() {
           [],
           scheduledAt ?? undefined,
           rentalMode,
-          rentalTripType,
+          rentalPackageHours,
         );
         if (!request) throw new Error('Choose a supported ride category to preview its fare.');
 
@@ -166,7 +166,7 @@ export default function TitaniumPointsScreen() {
     fareRouteQuote,
     pickup,
     rentalMode,
-    rentalTripType,
+    rentalPackageHours,
     scheduledAt,
     selectedServiceTypeCode,
   ]);

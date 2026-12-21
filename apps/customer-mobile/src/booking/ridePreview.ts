@@ -47,7 +47,9 @@ export function areSameRideCoordinates(
 }
 
 export function isSupportedRideCategory(code: RideServiceTypeCode): boolean {
-  return code === 'AUTO' ||
+  return code === 'BIKE' ||
+    code === 'SCOOTY' ||
+    code === 'AUTO' ||
     code === 'CAB_ECO_NON_AC' ||
     code === 'CAB_ECO_AC' ||
     code === 'CAB_PREMIUM_NON_AC' ||
@@ -104,8 +106,11 @@ export function createRideBookingRequest(
   stops: BookingLocation[],
   scheduledAt?: string,
   rental = false,
-  rentalTripType: 'ONE_WAY' | 'ROUND_TRIP' = 'ONE_WAY',
+  rentalPackageHours = 2,
 ): BookingRequest | null {
+  if (rental && !['CAB_ECO_AC', 'CAB_PREMIUM_AC', 'CAB_XL_AC'].includes(serviceTypeCode)) {
+    return null;
+  }
   if (!isSupportedRideCategory(serviceTypeCode) || areSameRideCoordinates(pickup, drop)) {
     return null;
   }
@@ -124,7 +129,7 @@ export function createRideBookingRequest(
     dropoff: toBookingLocation(drop),
     stops,
     ...(rental ? { rental: true } : {}),
-    ...(rental ? { rentalTripType } : {}),
+    ...(rental ? { rentalPackageHours } : {}),
     ...(scheduledAt ? { scheduledAt } : {}),
   };
 }
