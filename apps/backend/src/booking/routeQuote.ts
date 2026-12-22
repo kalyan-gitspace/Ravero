@@ -11,6 +11,7 @@ export interface FareRouteQuote {
   destination: Coordinates;
   distanceMeters: number;
   durationSeconds: number;
+  waypoints?: Coordinates[];
   profile: string;
   expiresAt: number;
 }
@@ -39,6 +40,7 @@ export function verifyFareRouteToken(
     customerId: string;
     origin: Coordinates;
     destination: Coordinates;
+    waypoints?: Coordinates[];
   },
   secret: string,
   now = Date.now(),
@@ -77,7 +79,8 @@ export function verifyFareRouteToken(
     quote.customerId !== expected.customerId ||
     quote.profile !== 'driving-car' ||
     !sameCoordinates(quote.origin, expected.origin) ||
-    !sameCoordinates(quote.destination, expected.destination)
+    !sameCoordinates(quote.destination, expected.destination) ||
+    !sameWaypoints(quote.waypoints ?? [], expected.waypoints ?? [])
   ) {
     throw invalidQuoteError();
   }
@@ -107,6 +110,8 @@ function isFareRouteQuote(value: unknown): value is FareRouteQuote {
       typeof value.durationSeconds === 'number' &&
       Number.isFinite(value.durationSeconds) &&
       value.durationSeconds >= 0 &&
+      (!('waypoints' in value) ||
+        (Array.isArray(value.waypoints) && value.waypoints.every(isCoordinates))) &&
       'profile' in value &&
       typeof value.profile === 'string' &&
       'expiresAt' in value &&
@@ -134,6 +139,12 @@ function isCoordinates(value: unknown): value is Coordinates {
 
 function sameCoordinates(first: Coordinates, second: Coordinates): boolean {
   return first.latitude === second.latitude && first.longitude === second.longitude;
+}
+
+function sameWaypoints(first: Coordinates[], second: Coordinates[]): boolean {
+  return first.length === second.length && first.every((coordinate, index) =>
+    sameCoordinates(coordinate, second[index]),
+  );
 }
 
 function invalidQuoteError(): AppError {

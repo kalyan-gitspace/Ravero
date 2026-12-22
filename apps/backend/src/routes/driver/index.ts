@@ -32,6 +32,8 @@ const profileSchema = z
         plateNumber: z.string().trim().min(3).max(32),
         registrationNumber: z.string().trim().min(3).max(64),
         serviceTypeCode: z.enum([
+          'BIKE',
+          'SCOOTY',
           'AUTO',
           'CAB_ECO_NON_AC',
           'CAB_ECO_AC',

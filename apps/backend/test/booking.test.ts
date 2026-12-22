@@ -6,8 +6,10 @@ import {
   calculateAutoFare,
   calculateCabFare,
   calculateCabFareAfterAcActivation,
+  calculateTwoWheelerFare,
 } from '../src/booking/fare.js';
-import { calculateRentalFare, rentalTariffs } from '../src/booking/rentalFare.js';
+import { calculateRentalFare } from '../src/booking/rentalFare.js';
+import { RENTAL_PACKAGE_PRICES_PAISE } from '@ravero/shared';
 import {
   createFareRouteToken,
   FARE_ROUTE_QUOTE_TTL_MS,
@@ -64,6 +66,8 @@ class InMemoryBookingRepository implements BookingRepository {
   readonly bookings = new Map<string, { customerId: string; requestHash: string; record: BookingRecord }>();
   createCount = 0;
   readonly serviceTypes = new Map<string, ServiceTypeRecord>([
+    ['BIKE', { id: randomUUID(), code: 'BIKE', name: 'Bike' }],
+    ['SCOOTY', { id: randomUUID(), code: 'SCOOTY', name: 'Scooty' }],
     ['AUTO', { id: randomUUID(), code: 'AUTO', name: 'Auto' }],
     ['CAB_ECO_NON_AC', { id: randomUUID(), code: 'CAB_ECO_NON_AC', name: 'Ravero-Eco Non AC' }],
     ['CAB_ECO_AC', { id: randomUUID(), code: 'CAB_ECO_AC', name: 'Ravero-Eco AC' }],
@@ -153,7 +157,7 @@ class InMemoryBookingRepository implements BookingRepository {
       titaniumPointsRedeemed: fareEstimate.titaniumPointsRedeemed ?? 0,
       titaniumDiscountAmount: fareEstimate.titaniumDiscountAmount ?? 0,
       rental: request.rental ?? false,
-      rentalTripType: request.rentalTripType ?? 'ONE_WAY',
+      rentalPackageHours: request.rentalPackageHours ?? 2,
       waitingSessions: [],
       createdAt: now,
       updatedAt: now,
@@ -198,51 +202,56 @@ function createHarness() {
   return { repository, service, request, routeQuoteSecret, now };
 }
 
-test('rental tariffs use the configured cab rate and only explicitly accepted waiting duration', () => {
-  const expectedRates = {
-    CAB_ECO_NON_AC: [26, 2],
-    CAB_ECO_AC: [28, 2],
-    CAB_PREMIUM_NON_AC: [28, 2.5],
-    CAB_PREMIUM_AC: [30, 2.5],
-    CAB_XL_NON_AC: [33, 3],
-    CAB_XL_AC: [35, 3],
-  } as const;
+test('Rental package lookup and independent overage charges', () => {
+  assert.equal(calculateRentalFare(20_000, 'CAB_ECO_AC', 2, 110 * 60).packageFare, 695);
+  assert.equal(calculateRentalFare(25_000, 'CAB_ECO_AC', 2, 110 * 60).totalAmount, 765);
+  assert.equal(calculateRentalFare(18_000, 'CAB_ECO_AC', 2, 150 * 60).totalAmount, 815);
+  assert.equal(calculateRentalFare(25_000, 'CAB_ECO_AC', 2, 150 * 60).totalAmount, 885);
+  assert.equal(calculateRentalFare(25_000, 'CAB_ECO_AC', 2, 120 * 60).extraTimeAmount, 0);
+});
 
-  for (const [code, [rate, waitingRate]] of Object.entries(expectedRates)) {
-    assert.equal(rentalTariffs[code as keyof typeof rentalTariffs].ratePaisePerKm / 100, rate);
-    assert.equal(
-      rentalTariffs[code as keyof typeof rentalTariffs].waitingPaisePerMinute / 100,
-      waitingRate,
-    );
-    assert.equal(
-      calculateRentalFare(30_000, code as keyof typeof rentalTariffs).totalAmount,
-      rate * 30,
-    );
+test('all 12 rental packages have exact Eco, Premium, and XL prices', () => {
+  const codes = [
+    ['ECO', 'CAB_ECO_AC'],
+    ['PREMIUM', 'CAB_PREMIUM_AC'],
+    ['XL', 'CAB_XL_AC'],
+  ] as const;
+  for (const [category, code] of codes) {
+    for (let hours = 1; hours <= 12; hours += 1) {
+      const fare = calculateRentalFare(0, code, hours, hours * 60 * 60);
+      assert.equal(fare.packageFare, RENTAL_PACKAGE_PRICES_PAISE[category][hours - 1] / 100);
+      assert.equal(fare.includedKm, hours * 10);
+    }
   }
+});
 
-  assert.equal(calculateRentalFare(30_000, 'CAB_ECO_AC', 1_800).totalAmount, 900);
-  assert.equal(calculateRentalFare(30_000, 'CAB_ECO_AC').totalAmount, 840);
-  assert.equal(calculateRentalFare(30_000, 'CAB_ECO_AC', 0).waitingAmount, 0);
-  assert.equal(
-    calculateRentalFare(30_000, 'CAB_ECO_AC', 0, 27.5, 10).totalAmount,
-    877.5,
+test('Rental estimates reject Non-AC Cab categories', async () => {
+  const { service, request } = createHarness();
+  await assert.rejects(
+    service.estimate('customer-1', {
+      ...request,
+      serviceTypeCode: 'CAB_ECO_NON_AC',
+      rental: true,
+      rentalPackageHours: 2,
+    }),
+    (error: unknown) => error instanceof AppError && error.code === 'RENTAL_AC_REQUIRED',
   );
 });
 
-test('round-trip rental estimates charge the estimated outbound and return distance', async () => {
+test('2-hour rental estimates use the package fare instead of route distance tariffs', async () => {
   const { service, request } = createHarness();
   const estimate = await service.estimate('customer-1', {
     ...request,
     serviceTypeCode: 'CAB_ECO_AC',
     rental: true,
-    rentalTripType: 'ROUND_TRIP',
+    rentalPackageHours: 2,
   });
 
-  assert.equal(estimate.distanceMeters, 27_000);
-  assert.equal(estimate.estimatedDurationSeconds, 4_800);
-  assert.equal(estimate.distanceAmount, 756);
-  assert.equal(estimate.totalAmount, 756);
-  assert.equal(estimate.rentalTripType, 'ROUND_TRIP');
+  assert.equal(estimate.distanceMeters, 13_500);
+  assert.equal(estimate.estimatedDurationSeconds, 7_200);
+  assert.equal(estimate.rentalPackageFare, 695);
+  assert.equal(estimate.totalAmount, 695);
+  assert.equal(estimate.rentalPackageHours, 2);
 });
 
 test('approved progressive Auto fares match all required distance boundaries', async () => {
@@ -367,6 +376,287 @@ test('Cab fare rejects invalid route distances', () => {
         error instanceof AppError && error.statusCode === 400 && error.code === 'INVALID_ROUTE_DISTANCE',
     );
   }
+});
+
+test('Bike and Scooty use exact progressive slabs, fractional distances, and zero pilot fee', async () => {
+  const { service, request, routeQuoteSecret, now } = createHarness();
+  const examples = {
+    BIKE: [
+      [2, 28],
+      [5, 49],
+      [10, 84],
+      [11, 92],
+      [15, 124],
+      [19, 158],
+      [24, 200.5],
+      [25, 209],
+      [34, 285.5],
+      [42, 353.5],
+      [2.27, 29.89],
+      [10.7, 89.6],
+      [16.53, 137.01],
+      [2.01, 28.07],
+      [10.01, 84.08],
+      [15.01, 124.09],
+      [25.01, 209.09],
+      [2.125, 28.88],
+    ],
+    SCOOTY: [
+      [2, 32],
+      [5, 65],
+      [10, 120],
+      [11, 129],
+      [15, 165],
+      [19, 201],
+      [24, 246],
+      [25, 255],
+      [34, 336],
+      [42, 408],
+      [2.27, 34.97],
+      [10.7, 126.3],
+      [16.53, 178.77],
+      [2.01, 32.11],
+      [10.01, 120.09],
+      [2.125, 33.38],
+    ],
+  } as const;
+
+  const expectedTariffs = {
+    BIKE: {
+      baseFarePaise: 2_800,
+      slabs: [
+        { upperBoundCm: 1_000_000, label: '2–10 km', ratePaisePerKm: 700 },
+        { upperBoundCm: 1_500_000, label: '10–15 km', ratePaisePerKm: 800 },
+        { upperBoundCm: Number.POSITIVE_INFINITY, label: 'Above 15 km', ratePaisePerKm: 850 },
+      ],
+    },
+    SCOOTY: {
+      baseFarePaise: 3_200,
+      slabs: [
+        { upperBoundCm: 1_000_000, label: '2–10 km', ratePaisePerKm: 1_100 },
+        { upperBoundCm: Number.POSITIVE_INFINITY, label: 'Above 10 km', ratePaisePerKm: 900 },
+      ],
+    },
+  } as const;
+  const expectedBreakdown = (
+    serviceTypeCode: 'BIKE' | 'SCOOTY',
+    distanceKm: number,
+  ) => {
+    const tariff = expectedTariffs[serviceTypeCode];
+    const distanceCm = Math.round(distanceKm * 100_000);
+    const denominator = 100_000n;
+    let previousUpperBoundCm = 200_000;
+    let distancePaiseNumerator = 0n;
+    const slabs: {
+      label: string;
+      distanceCm: number;
+      ratePaisePerKm: number;
+      numerator: bigint;
+    }[] = [];
+
+    for (const slab of tariff.slabs) {
+      const slabDistanceCm = Math.max(
+        0,
+        Math.min(distanceCm, slab.upperBoundCm) - previousUpperBoundCm,
+      );
+      if (slabDistanceCm > 0) {
+        const numerator = BigInt(slabDistanceCm) * BigInt(slab.ratePaisePerKm);
+        distancePaiseNumerator += numerator;
+        slabs.push({
+          label: slab.label,
+          distanceCm: slabDistanceCm,
+          ratePaisePerKm: slab.ratePaisePerKm,
+          numerator,
+        });
+      }
+      previousUpperBoundCm = slab.upperBoundCm;
+    }
+
+    const totalDistancePaise = (distancePaiseNumerator + denominator / 2n) / denominator;
+    const roundedSlabAmounts = slabs.map((slab) =>
+      Number((slab.numerator + denominator / 2n) / denominator),
+    );
+    if (roundedSlabAmounts.length > 0) {
+      const roundedSlabTotal = roundedSlabAmounts.reduce((sum, amount) => sum + amount, 0);
+      roundedSlabAmounts[roundedSlabAmounts.length - 1] +=
+        Number(totalDistancePaise) - roundedSlabTotal;
+    }
+
+    return [
+      {
+        label: 'First 2 km fixed fare',
+        distanceKm: Math.min(distanceCm, 200_000) / 100_000,
+        ratePerKm: null,
+        amount: tariff.baseFarePaise / 100,
+      },
+      ...slabs.map((slab, index) => {
+        const ratePerKm = slab.ratePaisePerKm / 100;
+        const formattedRate = slab.ratePaisePerKm % 100 === 0
+          ? ratePerKm.toFixed(0)
+          : ratePerKm.toFixed(2);
+        return {
+          label: `${slab.label} at ₹${formattedRate}/km`,
+          distanceKm: slab.distanceCm / 100_000,
+          ratePerKm,
+          amount: roundedSlabAmounts[index] / 100,
+        };
+      }),
+    ];
+  };
+
+  for (const [serviceTypeCode, fares] of Object.entries(examples)) {
+    for (const [distanceKm, expectedTotal] of fares) {
+      const fareRouteToken = createFareRouteToken({
+        customerId: 'customer-1',
+        origin: { latitude: request.pickup.latitude!, longitude: request.pickup.longitude! },
+        destination: { latitude: request.dropoff.latitude!, longitude: request.dropoff.longitude! },
+        distanceMeters: distanceKm * 1000,
+        durationSeconds: 2_400,
+        profile: 'driving-car',
+      }, routeQuoteSecret, now.getTime());
+      const estimate = await service.estimate('customer-1', {
+        ...request,
+        serviceTypeCode,
+        fareRouteToken,
+      });
+
+      assert.equal(estimate.totalAmount, expectedTotal, `${serviceTypeCode} ${distanceKm} km`);
+      assert.equal(estimate.platformFeeAmount, 0);
+      assert.equal(estimate.driverCommissionAmount, 0);
+      assert.equal(
+        estimate.distanceBreakdown?.reduce((sum, item) => sum + item.amount, 0),
+        expectedTotal,
+      );
+      assert.deepEqual(
+        estimate.distanceBreakdown?.map(({ label, distanceKm: slabKm, ratePerKm, amount }) => ({
+          label,
+          distanceKm: slabKm,
+          ratePerKm,
+          amount,
+        })),
+        expectedBreakdown(serviceTypeCode as 'BIKE' | 'SCOOTY', distanceKm),
+        `${serviceTypeCode} ${distanceKm} km slab statements`,
+      );
+    }
+  }
+
+  assert.throws(
+    () => calculateTwoWheelerFare(undefined, 'BIKE'),
+    (error: unknown) =>
+      error instanceof AppError && error.statusCode === 400 && error.code === 'INVALID_ROUTE_DISTANCE',
+  );
+  for (const distance of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1]) {
+    assert.throws(
+      () => calculateTwoWheelerFare(distance, 'SCOOTY'),
+      (error: unknown) =>
+        error instanceof AppError && error.statusCode === 400 && error.code === 'INVALID_ROUTE_DISTANCE',
+    );
+  }
+});
+
+test('Bike and Scooty bookings persist service identity and redeem Titanium Points idempotently', async () => {
+  const { repository, service, request, routeQuoteSecret, now } = createHarness();
+  const fiveKmToken = createFareRouteToken({
+    customerId: 'customer-1',
+    origin: { latitude: request.pickup.latitude!, longitude: request.pickup.longitude! },
+    destination: { latitude: request.dropoff.latitude!, longitude: request.dropoff.longitude! },
+    distanceMeters: 5_000,
+    durationSeconds: 1_200,
+    profile: 'driving-car',
+  }, routeQuoteSecret, now.getTime());
+
+  const fareWithoutPoints = await service.estimate('customer-1', {
+    ...request,
+    serviceTypeCode: 'BIKE',
+    fareRouteToken: fiveKmToken,
+  });
+  assert.equal(fareWithoutPoints.totalAmount, 49);
+
+  const bikeRequest = {
+    ...request,
+    serviceTypeCode: 'BIKE',
+    fareRouteToken: fiveKmToken,
+    titaniumPoints: 2,
+  };
+  const bikeBooking = await service.create('customer-1', bikeRequest, 'bike-booking-key-0001');
+  const bikeRetry = await service.create('customer-1', bikeRequest, 'bike-booking-key-0001');
+  assert.equal(bikeBooking.serviceType.code, 'BIKE');
+  assert.equal(bikeBooking.fareEstimate.totalAmount, 48);
+  assert.equal(bikeBooking.titaniumPointsRedeemed, 2);
+  assert.equal(bikeBooking.titaniumDiscountAmount, 1);
+  assert.equal(bikeRetry.id, bikeBooking.id);
+
+  const scootyBooking = await service.create(
+    'customer-1',
+    { ...request, serviceTypeCode: 'SCOOTY', fareRouteToken: fiveKmToken },
+    'scooty-booking-key-0001',
+  );
+  assert.equal(scootyBooking.serviceType.code, 'SCOOTY');
+  assert.equal(scootyBooking.fareEstimate.totalAmount, 65);
+  assert.equal(repository.createCount, 2);
+  assert.deepEqual(
+    (await service.list('customer-1')).map((booking) => booking.serviceType.code).sort(),
+    ['BIKE', 'SCOOTY'],
+  );
+
+  const bike34KmToken = createFareRouteToken({
+    customerId: 'customer-1',
+    origin: { latitude: request.pickup.latitude!, longitude: request.pickup.longitude! },
+    destination: { latitude: request.dropoff.latitude!, longitude: request.dropoff.longitude! },
+    distanceMeters: 34_000,
+    durationSeconds: 2_400,
+    profile: 'driving-car',
+  }, routeQuoteSecret, now.getTime());
+  const longBikeBooking = await service.create(
+    'customer-1',
+    { ...request, serviceTypeCode: 'BIKE', fareRouteToken: bike34KmToken },
+    'bike-booking-key-0034',
+  );
+  assert.equal(longBikeBooking.fareEstimate.totalAmount, 285.5);
+  assert.deepEqual(
+    longBikeBooking.fareEstimate.distanceBreakdown.map(({ label, distanceKm, amount }) => [
+      label,
+      distanceKm,
+      amount,
+    ]),
+    [
+      ['First 2 km fixed fare', 2, 28],
+      ['2–10 km at ₹7/km', 8, 56],
+      ['10–15 km at ₹8/km', 5, 40],
+      ['Above 15 km at ₹8.50/km', 19, 161.5],
+    ],
+  );
+
+  const cappedEstimate = await service.estimate('customer-1', {
+    ...request,
+    serviceTypeCode: 'BIKE',
+    fareRouteToken: fiveKmToken,
+    titaniumPoints: 200,
+  });
+  assert.equal(cappedEstimate.titaniumPointsRedeemed, 98);
+  assert.equal(cappedEstimate.titaniumDiscountAmount, 49);
+  assert.equal(cappedEstimate.totalAmount, 0);
+
+  const removedPointsEstimate = await service.estimate('customer-1', {
+    ...request,
+    serviceTypeCode: 'BIKE',
+    fareRouteToken: fiveKmToken,
+  });
+  assert.equal(removedPointsEstimate.totalAmount, 49);
+  assert.equal(removedPointsEstimate.titaniumPointsRedeemed, undefined);
+  assert.equal(removedPointsEstimate.titaniumDiscountAmount, undefined);
+
+  repository.titaniumBalance = 4;
+  await assert.rejects(
+    service.estimate('customer-1', {
+      ...request,
+      serviceTypeCode: 'BIKE',
+      fareRouteToken: fiveKmToken,
+      titaniumPoints: 5,
+    }),
+    (error: unknown) =>
+      error instanceof AppError && error.code === 'TITANIUM_POINTS_INSUFFICIENT',
+  );
 });
 
 test('mid-ride AC activation applies AC rates only after the recorded distance', () => {
@@ -574,15 +864,21 @@ test('booking reads are customer-scoped and pending bookings can be cancelled on
   );
 });
 
-test('unseeded or inactive service types cannot be estimated', async () => {
+test('unseeded Bike and Scooty service records reproduce the unavailable estimate error', async () => {
   const { repository, service, request } = createHarness();
-  repository.serviceTypes.delete('AUTO');
+  repository.serviceTypes.delete('BIKE');
+  repository.serviceTypes.delete('SCOOTY');
 
-  await assert.rejects(
-    service.estimate('customer-1', request),
-    (error: unknown) =>
-      error instanceof AppError && error.statusCode === 400 && error.code === 'SERVICE_TYPE_UNAVAILABLE',
-  );
+  for (const serviceTypeCode of ['BIKE', 'SCOOTY']) {
+    await assert.rejects(
+      service.estimate('customer-1', { ...request, serviceTypeCode }),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.statusCode === 400 &&
+        error.code === 'SERVICE_TYPE_UNAVAILABLE',
+      `${serviceTypeCode} estimate must fail when its service record is missing`,
+    );
+  }
 });
 
 test('retired ride categories and V2 Cab codes cannot be estimated', async () => {

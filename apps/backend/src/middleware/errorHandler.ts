@@ -40,7 +40,11 @@ export const errorHandler: ErrorRequestHandler = (error, _request, response, nex
       : undefined;
   console.error('Unhandled request error.', {
     name: error instanceof Error ? error.name : 'UnknownError',
+    ...(error instanceof Error && error.message ? { message: error.message } : {}),
     ...(errorCode ? { code: errorCode } : {}),
+    ...('meta' in error && typeof error.meta === 'object' && error.meta
+      ? { meta: error.meta }
+      : {}),
   });
   response.status(500).json({
     success: false,

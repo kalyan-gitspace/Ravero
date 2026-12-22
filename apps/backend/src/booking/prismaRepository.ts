@@ -90,7 +90,38 @@ function toBookingRecord(booking: BookingWithRelations): BookingRecord {
       ...(booking.isRental
         ? {
             rental: true,
-            rentalTripType: booking.rentalTripType,
+            rentalPackageHours: booking.rentalPackageHours,
+            rentalIncludedKm: booking.rentalPackageHours * 10,
+            rentalOriginalDistanceMeters: booking.rentalOriginalDistanceMeters === null
+              ? undefined
+              : Number(booking.rentalOriginalDistanceMeters),
+            rentalOriginalPickupLatitude: booking.rentalOriginalPickupLatitude === null
+              ? undefined
+              : Number(booking.rentalOriginalPickupLatitude),
+            rentalOriginalPickupLongitude: booking.rentalOriginalPickupLongitude === null
+              ? undefined
+              : Number(booking.rentalOriginalPickupLongitude),
+            rentalOriginalDestinationLatitude: booking.rentalOriginalDestinationLatitude === null
+              ? undefined
+              : Number(booking.rentalOriginalDestinationLatitude),
+            rentalOriginalDestinationLongitude: booking.rentalOriginalDestinationLongitude === null
+              ? undefined
+              : Number(booking.rentalOriginalDestinationLongitude),
+            rentalPackageFare: Number(booking.fareEstimate.baseFare),
+            extraDistanceKm: Number(
+              booking.fareEstimate.breakdowns.find((item) => item.label.startsWith('Extra distance ·'))
+                ?.label.match(/Extra distance · ([\d.]+) km/)?.[1] ?? 0,
+            ),
+            extraDistanceAmount: Number(
+              booking.fareEstimate.breakdowns.find((item) => item.label.startsWith('Extra distance ·'))?.amount ?? 0,
+            ),
+            extraTimeMinutes: Number(
+              booking.fareEstimate.breakdowns.find((item) => item.label.startsWith('Extra time ·'))
+                ?.label.match(/Extra time · (\d+) min/)?.[1] ?? 0,
+            ),
+            extraTimeAmount: Number(
+              booking.fareEstimate.breakdowns.find((item) => item.label.startsWith('Extra time ·'))?.amount ?? 0,
+            ),
             rentalRatePerKm: booking.rentalRatePerKm === null
               ? undefined
               : Number(booking.rentalRatePerKm),
@@ -105,7 +136,8 @@ function toBookingRecord(booking: BookingWithRelations): BookingRecord {
     titaniumPointsRedeemed: Number(booking.titaniumPointsRedeemed),
     titaniumDiscountAmount: Number(booking.titaniumDiscountAmount),
     rental: booking.isRental,
-    rentalTripType: booking.rentalTripType,
+    rentalPackageHours: booking.rentalPackageHours,
+    rentalIncludedKm: booking.rentalIncludedKm,
     waitingSessions: booking.rentalWaitingSessions.map((session) => ({
       id: session.id,
       status: session.status,
@@ -191,8 +223,7 @@ export class PrismaBookingRepository implements BookingRepository {
           return toBookingRecord(existing);
         }
 
-        const redeemedPoints =
-          data.fareEstimate.titaniumPointsRedeemed ?? data.request.titaniumPoints ?? 0;
+        const redeemedPoints = data.fareEstimate.titaniumPointsRedeemed ?? 0;
         if (redeemedPoints > 0) {
           const account = await transaction.titaniumAccount.findFirst({
             where: { userId: data.customerId },
@@ -256,7 +287,13 @@ export class PrismaBookingRepository implements BookingRepository {
             dropoffAddressId: dropoff.id,
             titaniumPointsRedeemed: redeemedPoints,
             isRental: data.request.rental ?? false,
-            rentalTripType: data.request.rentalTripType ?? 'ONE_WAY',
+            rentalPackageHours: data.request.rentalPackageHours ?? 2,
+            rentalIncludedKm: data.fareEstimate.rentalIncludedKm ?? ((data.request.rentalPackageHours ?? 2) * 10),
+            rentalOriginalDistanceMeters: data.fareEstimate.rentalOriginalDistanceMeters,
+            rentalOriginalPickupLatitude: data.request.pickup.latitude,
+            rentalOriginalPickupLongitude: data.request.pickup.longitude,
+            rentalOriginalDestinationLatitude: data.request.dropoff.latitude,
+            rentalOriginalDestinationLongitude: data.request.dropoff.longitude,
             rentalRatePerKm: data.fareEstimate.rentalRatePerKm,
             rentalWaitingRatePerMinute: data.fareEstimate.waitingRatePerMinute,
             rentalActualDistanceMeters: null,
@@ -290,7 +327,13 @@ export class PrismaBookingRepository implements BookingRepository {
                 breakdowns: {
                   create: [
                     ...(data.fareEstimate.distanceBreakdown ?? []).map((breakdown, index) => ({
-                      label: breakdown.label,
+                      label: data.serviceType.code === 'BIKE' || data.serviceType.code === 'SCOOTY'
+                        ? index === 0
+                          ? 'Fixed base fare for 2 km'
+                          : breakdown.distanceKm === undefined
+                            ? breakdown.label
+                            : `${breakdown.label} · ${breakdown.distanceKm.toFixed(2)} km`
+                        : breakdown.label,
                       amount: breakdown.amount,
                       type: index === 0 ? 'BASE' : 'DISTANCE',
                     })),
@@ -499,7 +542,13 @@ export class PrismaBookingRepository implements BookingRepository {
           dropoffAddressId: dropoff.id,
           scheduledAt: data.request.scheduledAt,
           isRental: data.request.rental ?? false,
-          rentalTripType: data.request.rentalTripType ?? 'ONE_WAY',
+          rentalPackageHours: data.request.rentalPackageHours ?? 2,
+          rentalIncludedKm: data.fareEstimate.rentalIncludedKm ?? ((data.request.rentalPackageHours ?? 2) * 10),
+          rentalOriginalDistanceMeters: data.fareEstimate.rentalOriginalDistanceMeters,
+          rentalOriginalPickupLatitude: data.request.pickup.latitude,
+          rentalOriginalPickupLongitude: data.request.pickup.longitude,
+          rentalOriginalDestinationLatitude: data.request.dropoff.latitude,
+          rentalOriginalDestinationLongitude: data.request.dropoff.longitude,
           rentalRatePerKm: data.fareEstimate.rentalRatePerKm,
           rentalWaitingRatePerMinute: data.fareEstimate.waitingRatePerMinute,
           titaniumPointsRedeemed: retainedPoints,

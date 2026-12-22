@@ -1,7 +1,15 @@
 import { createHash } from 'node:crypto';
 import { AppError as createAppError } from '../errors/AppError.js';
-import { calculateAutoFare, calculateCabFare, isCabTariffCode } from './fare.js';
+import {
+  calculateAutoFare,
+  calculateCabFare,
+  calculateTwoWheelerFare,
+  isCabTariffCode,
+  isTwoWheelerTariffCode,
+} from './fare.js';
 import { calculateRentalFare } from './rentalFare.js';
+import type { CabTariffCode } from './fare.js';
+import { isRentalPackageHours } from '@ravero/shared';
 import { verifyFareRouteToken } from './routeQuote.js';
 import type {
   BookingRecord,
@@ -40,7 +48,7 @@ export class CustomerBookingService {
         JSON.stringify({
           serviceTypeCode: input.serviceTypeCode,
           rental: input.rental ?? false,
-          rentalTripType: input.rentalTripType ?? 'ONE_WAY',
+          rentalPackageHours: input.rentalPackageHours ?? 2,
           pickup: input.pickup,
           dropoff: input.dropoff,
           stops: input.stops,
@@ -140,7 +148,11 @@ export class CustomerBookingService {
   }
 
   private createEstimate(customerId: string, input: CreateBookingInput): FareEstimate {
-    if (input.serviceTypeCode !== 'AUTO' && !isCabTariffCode(input.serviceTypeCode)) {
+    if (
+      input.serviceTypeCode !== 'AUTO' &&
+      !isTwoWheelerTariffCode(input.serviceTypeCode) &&
+      !isCabTariffCode(input.serviceTypeCode)
+    ) {
       throw new createAppError(400, 'SERVICE_TYPE_UNAVAILABLE', 'Tariff setup is pending for this ride category.');
     }
 
@@ -157,41 +169,57 @@ export class CustomerBookingService {
           latitude: input.dropoff.latitude ?? Number.NaN,
           longitude: input.dropoff.longitude ?? Number.NaN,
         },
+        waypoints: [],
       },
       this.options.routeQuoteSecret,
       now.getTime(),
     );
     if (input.rental) {
-      if (!isCabTariffCode(input.serviceTypeCode)) {
-        throw new createAppError(400, 'RENTAL_CAB_REQUIRED', 'Rentals require one of the six Cab categories.');
+      if (!['CAB_ECO_AC', 'CAB_PREMIUM_AC', 'CAB_XL_AC'].includes(input.serviceTypeCode)) {
+        throw new createAppError(400, 'RENTAL_AC_REQUIRED', 'Rentals require one of the three AC Cab categories.');
       }
-      const rentalTripType = input.rentalTripType ?? 'ONE_WAY';
-      const tripMultiplier = rentalTripType === 'ROUND_TRIP' ? 2 : 1;
-      const estimatedDistanceMeters = quote.distanceMeters * tripMultiplier;
-      const rentalFare = calculateRentalFare(estimatedDistanceMeters, input.serviceTypeCode);
+      const packageHours = input.rentalPackageHours ?? 2;
+      if (!isRentalPackageHours(packageHours)) {
+        throw new createAppError(400, 'RENTAL_PACKAGE_INVALID', 'Rental package must be from 1 to 12 hours.');
+      }
+      const rentalFare = calculateRentalFare(
+        quote.distanceMeters,
+        input.serviceTypeCode as CabTariffCode,
+        packageHours,
+        packageHours * 60 * 60,
+      );
       return {
         currency: 'INR',
         distanceMeters: rentalFare.distanceMeters,
         distanceKm: rentalFare.distanceKm,
-        estimatedDurationSeconds: quote.durationSeconds * tripMultiplier,
-        estimatedDurationMinutes: quote.durationSeconds * tripMultiplier / 60,
-        baseAmount: 0,
-        distanceAmount: rentalFare.distanceAmount,
+        estimatedDurationSeconds: packageHours * 60 * 60,
+        estimatedDurationMinutes: packageHours * 60,
+        baseAmount: rentalFare.packageFare,
+        distanceAmount: rentalFare.extraDistanceAmount,
         timeAmount: 0,
         platformFeeAmount: 0,
         driverCommissionAmount: 0,
         totalAmount: rentalFare.totalAmount,
         roundingPolicy: 'NEAREST_PAISE_HALF_UP_FINAL_TOTAL',
         distanceBreakdown: [{
-          label: `Rental distance · ₹${rentalFare.ratePerKm.toFixed(2)}/km`,
-          distanceKm: rentalFare.distanceKm,
-          ratePerKm: rentalFare.ratePerKm,
-          amount: rentalFare.distanceAmount,
+          label: `Package fare · ${packageHours} Hours`,
+          amount: rentalFare.packageFare,
         }],
         isDevelopmentEstimate: false,
         expiresAt: new Date(quote.expiresAt).toISOString(),
         rental: true,
-        rentalTripType,
+        rentalPackageHours: packageHours,
+        rentalIncludedKm: rentalFare.includedKm,
+        rentalOriginalDistanceMeters: quote.distanceMeters,
+        rentalOriginalPickupLatitude: input.pickup.latitude,
+        rentalOriginalPickupLongitude: input.pickup.longitude,
+        rentalOriginalDestinationLatitude: input.dropoff.latitude,
+        rentalOriginalDestinationLongitude: input.dropoff.longitude,
+        rentalPackageFare: rentalFare.packageFare,
+        extraDistanceKm: rentalFare.extraDistanceKm,
+        extraDistanceAmount: rentalFare.extraDistanceAmount,
+        extraTimeMinutes: rentalFare.extraTimeMinutes,
+        extraTimeAmount: rentalFare.extraTimeAmount,
         rentalRatePerKm: rentalFare.ratePerKm,
         waitingRatePerMinute: rentalFare.waitingRatePerMinute,
       };
@@ -199,7 +227,9 @@ export class CustomerBookingService {
 
     const fare = input.serviceTypeCode === 'AUTO'
       ? calculateAutoFare(quote.distanceMeters)
-      : calculateCabFare(quote.distanceMeters, input.serviceTypeCode);
+      : isTwoWheelerTariffCode(input.serviceTypeCode)
+        ? calculateTwoWheelerFare(quote.distanceMeters, input.serviceTypeCode)
+        : calculateCabFare(quote.distanceMeters, input.serviceTypeCode);
     return {
       currency: 'INR',
       ...fare,
@@ -225,9 +255,10 @@ export class CustomerBookingService {
     if (input.titaniumPoints > balance) {
       throw new createAppError(409, 'TITANIUM_POINTS_INSUFFICIENT', 'The Titanium Points balance is insufficient.');
     }
+    const eligibleFare = Math.max(0, estimate.totalAmount - estimate.platformFeeAmount);
     const pointsRedeemed = Math.min(
       input.titaniumPoints,
-      Math.floor(estimate.totalAmount * 2 + 0.000001),
+      Math.floor(eligibleFare * 2 + 0.000001),
     );
     if (pointsRedeemed === 0) return estimate;
     const discount = pointsRedeemed * 0.5;

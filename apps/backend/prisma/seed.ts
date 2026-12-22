@@ -65,6 +65,27 @@ async function main() {
     },
   });
 
+  const bikeCategory = await prisma.vehicleCategory.upsert({
+    where: { slug: 'bike' },
+    update: { name: 'Bike', baseFare: 28, active: true },
+    create: {
+      name: 'Bike',
+      slug: 'bike',
+      description: 'Bike passenger rides',
+      baseFare: 28,
+    },
+  });
+  const scootyCategory = await prisma.vehicleCategory.upsert({
+    where: { slug: 'scooty' },
+    update: { name: 'Scooty', baseFare: 32, active: true },
+    create: {
+      name: 'Scooty',
+      slug: 'scooty',
+      description: 'Scooty passenger rides',
+      baseFare: 32,
+    },
+  });
+
   const cabCategoryByCode = new Map<string, string>();
   for (const cab of [
     { code: 'CAB_ECO_NON_AC', slug: 'cab-eco-non-ac', name: 'Rental Eco Non-AC' },
@@ -99,6 +120,8 @@ async function main() {
   });
 
   for (const serviceType of [
+    { code: 'BIKE', name: 'Bike', description: 'RAVERO Bike progressive fare' },
+    { code: 'SCOOTY', name: 'Scooty', description: 'RAVERO Scooty progressive fare' },
     { code: 'AUTO', name: 'Auto', description: 'Auto ride request' },
     { code: 'CAB_ECO_NON_AC', name: 'Ravero-Eco Non AC', description: 'Cab Tariff V3.0' },
     { code: 'CAB_ECO_AC', name: 'Ravero-Eco AC', description: 'Cab Tariff V3.0' },
@@ -113,9 +136,13 @@ async function main() {
     { code: 'OUTSTATION', name: 'Outstation', description: 'Outstation ride request' },
   ]) {
     const vehicleCategoryId =
-      serviceType.code === 'AUTO'
-        ? autoCategory.id
-        : cabCategoryByCode.get(serviceType.code);
+      serviceType.code === 'BIKE'
+        ? bikeCategory.id
+        : serviceType.code === 'SCOOTY'
+          ? scootyCategory.id
+          : serviceType.code === 'AUTO'
+            ? autoCategory.id
+            : cabCategoryByCode.get(serviceType.code);
     await prisma.serviceType.upsert({
       where: { code: serviceType.code },
       update: {

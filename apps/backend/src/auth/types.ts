@@ -16,6 +16,7 @@ export interface CustomerAuthUser {
 export interface OtpChallengeRecord {
   id: string;
   phone: string;
+  authContext: 'CUSTOMER' | 'DRIVER';
   codeHash: string;
   expiresAt: Date;
   attempts: number;
@@ -76,9 +77,10 @@ export type CustomerSessionResult =
   | { kind: 'missing-name' };
 
 export interface AuthRepository {
-  getActiveOtpChallenge(phone: string): Promise<OtpChallengeRecord | null>;
+  getActiveOtpChallenge(phone: string, authContext: 'CUSTOMER' | 'DRIVER'): Promise<OtpChallengeRecord | null>;
   createOtpChallenge(data: {
     phone: string;
+    authContext: 'CUSTOMER' | 'DRIVER';
     codeHash: string;
     expiresAt: Date;
     now: Date;

@@ -29,6 +29,8 @@ export const verifyOtpSchema = z.object({
   phone: normalizedPhoneSchema,
   otp: z.string().regex(/^\d{6}$/),
   fullName: z.string().trim().min(2).max(150).optional(),
+  firstName: z.string().trim().min(1).max(100).optional(),
+  surname: z.string().trim().min(1).max(100).optional(),
   email: emailSchema.optional(),
 });
 

@@ -22,7 +22,7 @@ type UserWithDriverProfile = Prisma.UserGetPayload<{
 function mapCustomerUser(user: UserWithProfile): CustomerAuthUser {
   return {
     id: user.id,
-    phone: user.phone ?? '',
+    phone: user.customerProfile?.phone ?? user.phone ?? '',
     email: user.email,
     status: user.status,
     isPhoneVerified: user.isPhoneVerified,
@@ -42,7 +42,7 @@ function mapDriverUser(user: UserWithDriverProfile): DriverAuthUser {
   }
   return {
     id: user.id,
-    phone: user.phone ?? '',
+    phone: user.driverProfile.phone,
     status: user.status,
     isPhoneVerified: user.isPhoneVerified,
     firstName: user.driverProfile.firstName,
@@ -92,15 +92,16 @@ function splitName(fullName: string): { firstName: string; lastName: string | nu
 export class PrismaAuthRepository implements AuthRepository, DriverAuthRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  getActiveOtpChallenge(phone: string): Promise<OtpChallengeRecord | null> {
+  getActiveOtpChallenge(phone: string, authContext: 'CUSTOMER' | 'DRIVER'): Promise<OtpChallengeRecord | null> {
     return this.prisma.otpChallenge.findFirst({
-      where: { phone, consumedAt: null },
+      where: { phone, authContext, consumedAt: null },
       orderBy: { createdAt: 'desc' },
     });
   }
 
   createOtpChallenge(data: {
     phone: string;
+    authContext: 'CUSTOMER' | 'DRIVER';
     codeHash: string;
     expiresAt: Date;
     now: Date;
@@ -109,9 +110,9 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
     maxSends: number;
   }): Promise<OtpChallengeCreationResult> {
     return this.prisma.$transaction(async (transaction) => {
-      await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${data.phone}, 0))::text`;
+      await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${data.authContext}:${data.phone}`}, 0))::text`;
       const latest = await transaction.otpChallenge.findFirst({
-        where: { phone: data.phone },
+        where: { phone: data.phone, authContext: data.authContext },
         orderBy: { createdAt: 'desc' },
       });
       if (
@@ -122,20 +123,21 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
       }
 
       const recentSends = await transaction.otpChallenge.count({
-        where: { phone: data.phone, createdAt: { gte: data.sendWindowStart } },
+        where: { phone: data.phone, authContext: data.authContext, createdAt: { gte: data.sendWindowStart } },
       });
       if (recentSends >= data.maxSends) {
         return { kind: 'limit' };
       }
 
       await transaction.otpChallenge.updateMany({
-        where: { phone: data.phone, consumedAt: null },
+        where: { phone: data.phone, authContext: data.authContext, consumedAt: null },
         data: { consumedAt: data.now },
       });
 
       const challenge = await transaction.otpChallenge.create({
         data: {
           phone: data.phone,
+          authContext: data.authContext,
           codeHash: data.codeHash,
           expiresAt: data.expiresAt,
           createdAt: data.now,
@@ -181,29 +183,19 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
   }
 
   async getCustomerByPhone(phone: string): Promise<CustomerAuthUser | null> {
-    const user = await this.prisma.user.findUnique({
+    const profile = await this.prisma.customerProfile.findUnique({
       where: { phone },
-      include: { customerProfile: true },
+      include: { user: { include: { customerProfile: true } } },
     });
-    return user ? mapCustomerUser(user) : null;
+    return profile ? mapCustomerUser(profile.user) : null;
   }
 
   async getDriverByPhone(phone: string): Promise<DriverAuthUser | null> {
-    const user = await this.prisma.user.findUnique({
+    const profile = await this.prisma.driverProfile.findUnique({
       where: { phone },
-      include: {
-        driverProfile: true,
-        userRoles: { include: { role: true } },
-      },
+      include: { user: { include: { driverProfile: true, userRoles: { include: { role: true } } } } },
     });
-    if (
-      !user ||
-      !user.driverProfile ||
-      !user.userRoles.some(({ role }) => role.name === 'DRIVER')
-    ) {
-      return null;
-    }
-    return mapDriverUser(user);
+    return profile ? mapDriverUser(profile.user) : null;
   }
 
   async createDriverSession(data: {
@@ -215,22 +207,14 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
     now: Date;
   }): Promise<DriverSessionResult> {
     return this.prisma.$transaction(async (transaction) => {
-      let user = await transaction.user.findUnique({
+      const existingProfile = await transaction.driverProfile.findUnique({
         where: { phone: data.phone },
-        include: {
-          driverProfile: true,
-          customerProfile: true,
-          adminProfile: true,
-          userRoles: { include: { role: true } },
-        },
+        include: { user: { include: { driverProfile: true, customerProfile: true, adminProfile: true, userRoles: { include: { role: true } } } } },
       });
+      let user = existingProfile?.user ?? null;
 
       if (user) {
         const hasDriverRole = user.userRoles.some(({ role }) => role.name === 'DRIVER');
-        const hasOtherRole = user.userRoles.some(({ role }) => role.name !== 'DRIVER');
-        if (hasOtherRole || user.customerProfile || user.adminProfile) {
-          return { kind: 'account-type' };
-        }
         if (!['ACTIVE', 'PENDING_VERIFICATION'].includes(user.status)) {
           return { kind: 'inactive' };
         }
@@ -250,7 +234,7 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
         }
         if (!user.driverProfile && data.fullName) {
           await transaction.driverProfile.create({
-            data: { userId: user.id, ...splitName(data.fullName) },
+            data: { userId: user.id, phone: data.phone, ...splitName(data.fullName) },
           });
         } else if (user.driverProfile && data.fullName && !user.driverProfile.firstName) {
           await transaction.driverProfile.update({
@@ -277,11 +261,10 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
         });
         user = await transaction.user.create({
           data: {
-            phone: data.phone,
             status: 'PENDING_VERIFICATION',
             isPhoneVerified: true,
             userRoles: { create: { roleId: role.id } },
-            driverProfile: { create: splitName(data.fullName) },
+            driverProfile: { create: { phone: data.phone, ...splitName(data.fullName) } },
           },
           include: {
             driverProfile: true,
@@ -296,6 +279,7 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
         data: {
           id: data.sessionId,
           userId: user.id,
+          authContext: 'DRIVER',
           refreshTokenHash: data.refreshTokenHash,
           expiresAt: data.expiresAt,
           createdAt: data.now,
@@ -324,22 +308,14 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
     now: Date;
   }): Promise<CustomerSessionResult> {
     return this.prisma.$transaction(async (transaction) => {
-      let user = await transaction.user.findUnique({
+      const existingProfile = await transaction.customerProfile.findUnique({
         where: { phone: data.phone },
-        include: {
-          customerProfile: true,
-          userRoles: { include: { role: true } },
-          driverProfile: true,
-          adminProfile: true,
-        },
+        include: { user: { include: { customerProfile: true, userRoles: { include: { role: true } }, driverProfile: true, adminProfile: true } } },
       });
+      let user = existingProfile?.user ?? null;
 
       if (user) {
         const hasCustomerRole = user.userRoles.some(({ role }) => role.name === 'CUSTOMER');
-        const hasOtherRole = user.userRoles.some(({ role }) => role.name !== 'CUSTOMER');
-        if (hasOtherRole || user.driverProfile || user.adminProfile) {
-          return { kind: 'account-type' };
-        }
         if (user.status !== 'ACTIVE') {
           return { kind: 'inactive' };
         }
@@ -352,6 +328,7 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
           await transaction.customerProfile.create({
             data: {
               userId: user.id,
+              phone: data.phone,
               ...name,
             },
           });
@@ -389,11 +366,10 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
         const name = splitName(data.fullName);
         user = await transaction.user.create({
           data: {
-            phone: data.phone,
             email: data.email,
             isPhoneVerified: true,
             userRoles: { create: { roleId: role.id } },
-            customerProfile: { create: name },
+            customerProfile: { create: { phone: data.phone, ...name } },
           },
           include: {
             customerProfile: true,
@@ -408,6 +384,7 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
         data: {
           id: data.sessionId,
           userId: user.id,
+          authContext: 'CUSTOMER',
           refreshTokenHash: data.refreshTokenHash,
           expiresAt: data.expiresAt,
           createdAt: data.now,
@@ -425,7 +402,7 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
       where: { id },
       include: { user: { include: { customerProfile: true } } },
     });
-    return session ? mapSession(session) : null;
+    return session?.authContext === 'CUSTOMER' ? mapSession(session) : null;
   }
 
   async getDriverSessionById(id: string): Promise<DriverSessionRecord | null> {
@@ -442,6 +419,7 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
     });
     if (
       !session ||
+      session.authContext !== 'DRIVER' ||
       !session.user.driverProfile ||
       !session.user.userRoles.some(({ role }) => role.name === 'DRIVER')
     ) {
@@ -460,6 +438,7 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
     const result = await this.prisma.userSession.updateMany({
       where: {
         id: data.id,
+        authContext: 'CUSTOMER',
         refreshTokenHash: data.oldTokenHash,
         revokedAt: null,
         expiresAt: { gt: data.now },
@@ -492,6 +471,7 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
     const result = await this.prisma.userSession.updateMany({
       where: {
         id: data.id,
+        authContext: 'DRIVER',
         refreshTokenHash: data.oldTokenHash,
         revokedAt: null,
         expiresAt: { gt: data.now },
@@ -523,6 +503,7 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
       where: {
         id,
         userId,
+        authContext: 'CUSTOMER',
         revokedAt: null,
         expiresAt: { gt: now },
         user: {
@@ -612,7 +593,7 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
 
       await transaction.customerProfile.upsert({
         where: { userId },
-        create: { userId, ...profileCreate },
+        create: { userId, phone: user.phone ?? '', ...profileCreate },
         update: profileUpdate,
       });
 
@@ -633,12 +614,14 @@ export class PrismaAuthRepository implements AuthRepository, DriverAuthRepositor
 
   async updateCustomerPhone(userId: string, newPhone: string): Promise<CustomerAuthUser | null> {
     return this.prisma.$transaction(async (transaction) => {
-      const existing = await transaction.user.findFirst({
-        where: { phone: newPhone, id: { not: userId } },
-      });
+      const existing = await transaction.customerProfile.findUnique({ where: { phone: newPhone } });
       if (existing) {
         throw new AppError(409, 'PHONE_ALREADY_IN_USE', 'That phone number is already registered.');
       }
+      await transaction.customerProfile.update({
+        where: { userId },
+        data: { phone: newPhone },
+      });
       const updatedUser = await transaction.user.update({
         where: { id: userId },
         data: { phone: newPhone, isPhoneVerified: true },

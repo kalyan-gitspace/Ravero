@@ -1,3 +1,5 @@
+export * from './rentalPricing.js';
+
 export type UserId = string;
 export type DriverId = string;
 export type VehicleId = string;

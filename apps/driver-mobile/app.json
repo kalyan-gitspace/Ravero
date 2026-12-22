@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "RAVERO Driver",
+    "name": "RAVERO-PILOT",
     "slug": "ravero-driver",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -13,7 +13,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow RAVERO Driver to use your location while you are on duty."
+          "locationWhenInUsePermission": "Allow RAVERO-PILOT to use your location while you are on duty."
         }
       ]
     ],
@@ -31,7 +31,7 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/branding/ravero-logo-approved.png"
     }
   }
 }

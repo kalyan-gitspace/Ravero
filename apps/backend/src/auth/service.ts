@@ -87,6 +87,7 @@ export class CustomerAuthService {
     const code = generateOtp();
     const creation = await this.repository.createOtpChallenge({
       phone,
+      authContext: 'CUSTOMER',
       codeHash: hashOtp(phone, code, this.options.otpHashSecret),
       expiresAt: new Date(now.getTime() + OTP_LIFETIME_MS),
       now,
@@ -122,7 +123,7 @@ export class CustomerAuthService {
     email?: string;
   }): Promise<AuthTokenResponse> {
     const now = this.now();
-    const challenge = await this.repository.getActiveOtpChallenge(data.phone);
+    const challenge = await this.repository.getActiveOtpChallenge(data.phone, 'CUSTOMER');
     if (!challenge) {
       throw new AppError(400, 'OTP_NOT_FOUND', 'No active code is available for this number.');
     }
@@ -140,7 +141,7 @@ export class CustomerAuthService {
         throw new AppError(429, 'OTP_ATTEMPTS_EXCEEDED', 'Too many incorrect attempts. Request a new code.');
       }
 
-      const afterAttempt = await this.repository.getActiveOtpChallenge(data.phone);
+      const afterAttempt = await this.repository.getActiveOtpChallenge(data.phone, 'CUSTOMER');
       if (afterAttempt && afterAttempt.attempts >= afterAttempt.maxAttempts) {
         throw new AppError(429, 'OTP_ATTEMPTS_EXCEEDED', 'Too many incorrect attempts. Request a new code.');
       }
@@ -333,7 +334,7 @@ export class CustomerAuthService {
     otp: string,
   ): Promise<CustomerProfileResponse> {
     const now = this.now();
-    const challenge = await this.repository.getActiveOtpChallenge(newPhone);
+    const challenge = await this.repository.getActiveOtpChallenge(newPhone, 'CUSTOMER');
     if (!challenge) {
       throw new AppError(400, 'OTP_NOT_FOUND', 'No active code is available for this number.');
     }

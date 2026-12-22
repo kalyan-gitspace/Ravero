@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   AppState,
   type AppStateStatus,
+  Image,
   KeyboardAvoidingView,
   Linking,
   Alert,
@@ -15,7 +19,10 @@ import {
   View,
 } from 'react-native';
 import * as Location from 'expo-location';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Bell, House, WalletCards, Inbox, Menu as MenuIcon } from 'lucide-react-native';
+import type { LucideIcon } from 'lucide-react-native';
+import { BlurView } from 'expo-blur';
 import { DriverApiError, driverApi } from '../src/api/client';
 import type {
   DriverEarnings,
@@ -30,10 +37,14 @@ import {
   getNextRideStatus,
   type DriverRideStatus,
 } from '../src/driver/rideLifecycle';
+import { PilotHomeMap } from '../components/PilotHomeMap';
+import { PilotHomeSheet } from '../components/PilotHomeSheet';
 
-type AppSection = 'home' | 'rides' | 'earnings' | 'profile';
+type AppSection = 'home' | 'earnings' | 'inbox' | 'menu' | 'profile';
 
 const driverVehicleTypes = [
+  { code: 'BIKE', label: 'Bike' },
+  { code: 'SCOOTY', label: 'Scooty' },
   { code: 'AUTO', label: 'Auto' },
   { code: 'CAB_ECO_NON_AC', label: 'Eco Non-AC' },
   { code: 'CAB_ECO_AC', label: 'Eco AC' },
@@ -65,6 +76,12 @@ function money(amount: number): string {
 
 function titleCase(value: string): string {
   return value.toLowerCase().replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function normalizeIndianPhone(value: string): string {
+  const trimmed = value.trim();
+  const compact = trimmed.replace(/[\s()-]/g, '');
+  return compact.startsWith('+') ? compact : `+91${compact.replace(/^0+/, '')}`;
 }
 
 function Button({
@@ -138,13 +155,17 @@ function DocumentStatus({ label, status }: { label: string; status: string }) {
 }
 
 export default function IndexScreen() {
+  const insets = useSafeAreaInsets();
   const [booting, setBooting] = useState(true);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [authenticated, setAuthenticated] = useState(false);
   const [phone, setPhone] = useState('');
   const [fullName, setFullName] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [surname, setSurname] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
+  const [pilotAccountExists, setPilotAccountExists] = useState(false);
   const [developmentOtp, setDevelopmentOtp] = useState<string | null>(null);
   const [profile, setProfile] = useState<DriverProfile | null>(null);
   const [requests, setRequests] = useState<DriverRideRequest[]>([]);
@@ -156,15 +177,20 @@ export default function IndexScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const [appIsActive, setAppIsActive] = useState(AppState.currentState === 'active');
-  const [lastLocationAt, setLastLocationAt] = useState<Date | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [rentalDistanceKm, setRentalDistanceKm] = useState('');
   const [rentalTollsAmount, setRentalTollsAmount] = useState('0');
   const [rentalParkingAmount, setRentalParkingAmount] = useState('0');
+  const [tabPositions, setTabPositions] = useState<
+    Partial<Record<AppSection, { x: number; width: number }>>
+  >({});
+  const [movingX] = useState(() => new Animated.Value(0));
+  const [recenterSignal, setRecenterSignal] = useState(0);
 
   const dashboardInFlight = useRef(false);
   const locationUpdateInFlight = useRef(false);
   const actionInFlight = useRef(false);
+  const locationPermissionRequested = useRef(false);
 
   const [licenseNumber, setLicenseNumber] = useState('');
   const [vehicleMake, setVehicleMake] = useState('');
@@ -240,6 +266,50 @@ export default function IndexScreen() {
   }, [reloadDashboard]);
 
   useEffect(() => {
+    const position = tabPositions[section];
+    if (!position || section === 'profile') return;
+    Animated.timing(movingX, {
+      toValue: position.x + (position.width - 42) / 2,
+      duration: 360,
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+      useNativeDriver: true,
+    }).start();
+  }, [movingX, section, tabPositions]);
+
+
+  useEffect(() => {
+    if (!authenticated || locationPermissionRequested.current || Platform.OS === 'web') return;
+    locationPermissionRequested.current = true;
+    Alert.alert(
+      'Location access',
+      'RAVERO-PILOT needs foreground location access to center the map and share live location while you are on duty.',
+      [
+        { text: 'Not now', style: 'cancel' },
+        {
+          text: 'Allow',
+          onPress: async () => {
+            const permission = await Location.requestForegroundPermissionsAsync();
+            if (!permission.granted) {
+              Alert.alert(
+                'Location unavailable',
+                permission.canAskAgain
+                  ? 'Location permission was not granted. You can enable it later.'
+                  : 'Location access is disabled. Open settings to enable it.',
+                permission.canAskAgain
+                  ? undefined
+                  : [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: 'Open settings', onPress: () => void Linking.openSettings() },
+                    ],
+              );
+            }
+          },
+        },
+      ],
+    );
+  }, [authenticated]);
+
+  useEffect(() => {
     driverApi.setSessionExpiredHandler(() => {
       setAuthenticated(false);
       setProfile(null);
@@ -292,7 +362,6 @@ export default function IndexScreen() {
             activeRideId: activeRide?.id,
           })
           .then(() => {
-            setLastLocationAt(new Date());
             setNotice(null);
           })
           .catch((locationError: unknown) => setNotice(messageFrom(locationError)))
@@ -324,7 +393,7 @@ export default function IndexScreen() {
   }, [appIsActive, authenticated, profile?.isAvailable, reloadDashboard, rides]);
 
   const runAction = async (key: string, action: () => Promise<void>) => {
-    if (actionInFlight.current) return;
+    if (actionInFlight.current) return false;
     actionInFlight.current = true;
     setWorking(key);
     setError(null);
@@ -332,16 +401,37 @@ export default function IndexScreen() {
       await action();
     } catch (actionError) {
       setError(messageFrom(actionError));
+      return false;
     } finally {
       actionInFlight.current = false;
       setWorking(null);
     }
+    return true;
   };
 
   const sendOtp = async () => {
     await runAction('send-otp', async () => {
-      const result = await driverApi.sendOtp(phone.trim());
+      const normalizedPhone = normalizeIndianPhone(phone);
+      if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) {
+        throw new Error('Enter a valid mobile number with its country code.');
+      }
+      setPhone(normalizedPhone);
+      const result = await driverApi.sendOtp(normalizedPhone);
       setOtpSent(true);
+      setPilotAccountExists(result.accountExists);
+      setFirstName('');
+      setSurname('');
+      setOtp('');
+      setDevelopmentOtp(result.developmentOtp ?? null);
+      setNotice(result.message);
+    });
+  };
+
+  const resendOtp = async () => {
+    await runAction('resend-otp', async () => {
+      const normalizedPhone = normalizeIndianPhone(phone);
+      const result = await driverApi.sendOtp(normalizedPhone);
+      setOtp('');
       setDevelopmentOtp(result.developmentOtp ?? null);
       setNotice(result.message);
     });
@@ -349,10 +439,21 @@ export default function IndexScreen() {
 
   const verifyOtp = async () => {
     await runAction('verify-otp', async () => {
-      const session = await driverApi.verifyOtp(phone.trim(), otp.trim(), fullName.trim());
+      const normalizedPhone = normalizeIndianPhone(phone);
+      const registration =
+        !pilotAccountExists
+          ? {
+              firstName: firstName.trim(),
+              surname: surname.trim(),
+            }
+          : undefined;
+      if (!pilotAccountExists && (!registration?.firstName || !registration?.surname)) {
+        throw new Error('Enter your first name and surname.');
+      }
+      await driverApi.verifyOtp(normalizedPhone, otp.trim(), registration);
       setAuthenticated(true);
       setProfile(null);
-      setNotice(`Welcome${session.driver.fullName ? `, ${session.driver.fullName}` : ''}.`);
+      setNotice(null);
       await reloadDashboard();
     });
   };
@@ -443,7 +544,10 @@ export default function IndexScreen() {
 
   const toggleAvailability = async () => {
     if (!profile) return;
-    await runAction('availability', async () => {
+    const previous = profile;
+    const nextIsAvailable = !profile.isAvailable;
+    setProfile({ ...profile, isAvailable: nextIsAvailable });
+    const succeeded = await runAction('availability', async () => {
       if (!profile.isAvailable) {
         const permission = await Location.requestForegroundPermissionsAsync();
         if (permission.status !== 'granted') {
@@ -457,7 +561,6 @@ export default function IndexScreen() {
           longitude: location.coords.longitude,
         });
         setProfile(updatedProfile);
-        setLastLocationAt(new Date());
         setNotice('You are online. Keep the app open to receive requests and send location updates.');
       } else {
         const updatedProfile = await driverApi.setAvailability(false);
@@ -467,6 +570,7 @@ export default function IndexScreen() {
       }
       await reloadDashboard();
     });
+    if (!succeeded) setProfile(previous);
   };
 
   const acceptRequest = async (request: DriverRideRequest) => {
@@ -570,7 +674,13 @@ export default function IndexScreen() {
   if (restoreError && !authenticated) {
     return (
       <SafeAreaView style={styles.centered}>
-        <Text style={styles.brand}>RAVERO</Text>
+        <Image
+          accessibilityLabel="RAVERO"
+          resizeMode="contain"
+          source={require('../assets/branding/ravero-logo-approved.png')}
+          style={styles.authLogo}
+        />
+        <Text style={styles.brandName}>RAVERO-PILOT</Text>
         <Text style={styles.screenTitle}>Connection needed</Text>
         <Text style={styles.bodyText}>{restoreError}</Text>
         <Button title="Retry connection" onPress={() => void restore()} />
@@ -586,8 +696,20 @@ export default function IndexScreen() {
           style={styles.flex}
         >
           <ScrollView contentContainerStyle={styles.authContent} keyboardShouldPersistTaps="handled">
-            <Text style={styles.brand}>RAVERO</Text>
-            <Text style={styles.screenTitle}>Driver sign in</Text>
+            <Image
+              accessibilityLabel="RAVERO"
+              resizeMode="contain"
+              source={require('../assets/branding/ravero-logo-approved.png')}
+              style={styles.authLogo}
+            />
+            <Text style={styles.brandName}>RAVERO-PILOT</Text>
+            <Text style={styles.screenTitle}>
+              {otpSent
+                ? pilotAccountExists
+                  ? 'Pilot verification'
+                  : 'RAVERO-PILOT Registration'
+                : 'Pilot Sign In'}
+            </Text>
             <Text style={styles.mutedText}>Use your mobile number to receive a one-time code.</Text>
             {error ? <Text style={styles.errorBanner}>{error}</Text> : null}
             {notice ? <Text style={styles.noticeBanner}>{notice}</Text> : null}
@@ -609,12 +731,25 @@ export default function IndexScreen() {
               </>
             ) : (
               <>
-                <Field
-                  label="Driver name"
-                  value={fullName}
-                  onChangeText={setFullName}
-                  placeholder="Your full name"
-                />
+                {!pilotAccountExists ? (
+                  <>
+                    <Text style={styles.smallMuted}>Mobile number · {phone}</Text>
+                    <Field
+                      label="First name"
+                      value={firstName}
+                      onChangeText={setFirstName}
+                      placeholder="First name"
+                    />
+                    <Field
+                      label="Surname"
+                      value={surname}
+                      onChangeText={setSurname}
+                      placeholder="Surname"
+                    />
+                  </>
+                ) : (
+                  <Text style={styles.smallMuted}>Mobile number · {phone}</Text>
+                )}
                 <Field
                   label="One-time code"
                   value={otp}
@@ -627,9 +762,27 @@ export default function IndexScreen() {
                   <Text style={styles.devCode}>Local development code: {developmentOtp}</Text>
                 ) : null}
                 <Button
-                  title={working === 'verify-otp' ? 'Verifying…' : 'Verify and sign in'}
-                  disabled={Boolean(working) || otp.trim().length !== 6}
+                  title={
+                    working === 'verify-otp'
+                      ? pilotAccountExists
+                        ? 'Verifying…'
+                        : 'Registering…'
+                      : pilotAccountExists
+                        ? 'Verify and sign in'
+                        : 'Register & Sign in'
+                  }
+                  disabled={
+                    Boolean(working) ||
+                    otp.trim().length !== 6 ||
+                    (!pilotAccountExists && (!firstName.trim() || !surname.trim()))
+                  }
                   onPress={() => void verifyOtp()}
+                />
+                <Button
+                  title={working === 'resend-otp' ? 'Resending…' : 'Resend OTP'}
+                  secondary
+                  disabled={Boolean(working)}
+                  onPress={() => void resendOtp()}
                 />
                 <Button
                   title="Use a different number"
@@ -637,6 +790,9 @@ export default function IndexScreen() {
                   disabled={Boolean(working)}
                   onPress={() => {
                     setOtpSent(false);
+                    setPilotAccountExists(false);
+                    setFirstName('');
+                    setSurname('');
                     setOtp('');
                     setDevelopmentOtp(null);
                   }}
@@ -652,228 +808,46 @@ export default function IndexScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.header}>
-        <View>
-          <Text style={styles.brand}>RAVERO</Text>
-          <Text style={styles.headerSubtitle}>DRIVER</Text>
+        <View style={styles.brandWrap}>
+          <Image
+            accessibilityLabel="RAVERO"
+            resizeMode="contain"
+            source={require('../assets/branding/ravero-wordmark.png')}
+            style={styles.brandLogo}
+          />
         </View>
-        <Pressable accessibilityRole="button" onPress={() => void signOut()} style={styles.signOut}>
-          <Text style={styles.smallStrong}>{working === 'logout' ? '…' : 'Sign out'}</Text>
+        <Pressable
+          accessibilityLabel="Open notifications"
+          accessibilityRole="button"
+          onPress={() => setSection('inbox')}
+          style={styles.headerAction}
+        >
+          <Bell color="#FFFFFF" size={20} strokeWidth={1.8} />
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      {section === 'home' ? (
+        <View style={styles.homeStage}>
+          <PilotHomeMap recenterSignal={recenterSignal} />
+          <PilotHomeSheet
+            isAvailable={Boolean(profile?.isAvailable)}
+            isVerified={isVerified}
+            working={working === 'availability'}
+            earningsLoading={!earnings}
+            todayEarnings={earnings?.todayEarnings ?? 0}
+            onToggleDuty={() => void toggleAvailability()}
+            onRecenter={() => setRecenterSignal((value) => value + 1)}
+          />
+        </View>
+      ) : (
+        <ScrollView
+          style={styles.homeScroll}
+          contentContainerStyle={[styles.content, { paddingBottom: 112 + insets.bottom }]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
         {error ? <Text style={styles.errorBanner}>{error}</Text> : null}
         {notice ? <Text style={styles.noticeBanner}>{notice}</Text> : null}
-
-        {section === 'home' ? (
-          <>
-            <View style={styles.welcomeRow}>
-              <View style={styles.flex}>
-                <Text style={styles.screenTitle}>Hello{profile?.fullName ? `, ${profile.fullName.split(' ')[0]}` : ''}</Text>
-                <Text style={styles.mutedText}>Ready for your next Auto ride?</Text>
-              </View>
-              <View style={[styles.statusPill, profile?.isAvailable ? styles.onlinePill : styles.offlinePill]}>
-                <Text style={styles.statusText}>{profile?.isAvailable ? 'ONLINE' : 'OFFLINE'}</Text>
-              </View>
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Driver availability</Text>
-              <Text style={styles.bodyText}>
-                {isVerified
-                  ? 'You can receive passenger requests within 5 km while your location is fresh.'
-                  : 'Profile, driving licence, and vehicle registration must be approved before you can go online.'}
-              </Text>
-              {profile?.isAvailable && lastLocationAt ? (
-                <Text style={styles.smallMuted}>Location sent {lastLocationAt.toLocaleTimeString()}</Text>
-              ) : null}
-              <Button
-                title={
-                  working === 'availability'
-                    ? 'Updating…'
-                    : profile?.isAvailable
-                      ? 'Go offline'
-                      : 'Go online'
-                }
-                disabled={Boolean(working) || (!profile?.isAvailable && !isVerified)}
-                onPress={() => void toggleAvailability()}
-              />
-              {profile?.isAvailable ? (
-                <Text style={styles.smallMuted}>
-                  Location is shared only while online and the app is in the foreground.
-                </Text>
-              ) : null}
-            </View>
-
-            {activeRide ? (
-              <View style={styles.card}>
-                <Text style={styles.cardEyebrow}>ACTIVE RIDE</Text>
-                <Text style={styles.cardTitle}>{titleCase(activeRide.status)}</Text>
-                <RideDetails ride={activeRide} />
-                {activeRideNextStatus ? (
-                  activeRide.isRental &&
-                  activeRide.status === 'TRIP_STARTED' &&
-                  !activeRide.waitingSessions.some((session) => session.status === 'REQUESTED') &&
-                  !activeRide.waitingSessions.some((session) => session.status === 'ACCEPTED') ? (
-                    <View style={styles.rideDetails}>
-                      <Field
-                        label="Actual rental distance (km)"
-                        value={rentalDistanceKm}
-                        onChangeText={setRentalDistanceKm}
-                        placeholder="0.0"
-                        keyboardType="decimal-pad"
-                        autoCapitalize="none"
-                      />
-                      <Field
-                        label="Tolls at actuals (₹)"
-                        value={rentalTollsAmount}
-                        onChangeText={setRentalTollsAmount}
-                        placeholder="0"
-                        keyboardType="decimal-pad"
-                        autoCapitalize="none"
-                      />
-                      <Field
-                        label="Parking at actuals (₹)"
-                        value={rentalParkingAmount}
-                        onChangeText={setRentalParkingAmount}
-                        placeholder="0"
-                        keyboardType="number-pad"
-                        autoCapitalize="none"
-                      />
-                    </View>
-                  ) : null
-                ) : null}
-                {activeRide.waitingSessions.find((session) => session.status === 'REQUESTED') ? (
-                  <View style={styles.card}>
-                    <Text style={styles.cardTitle}>Customer requested waiting</Text>
-                    <Text style={styles.bodyText}>Accept to start the waiting timer, or decline to add no waiting charge.</Text>
-                    <View style={styles.buttonRow}>
-                      <View style={styles.flex}>
-                        <Button
-                          title="Accept"
-                          disabled={Boolean(working)}
-                          onPress={() => void respondToWaiting(
-                            activeRide,
-                            activeWaitingRequest!.id,
-                            'ACCEPT',
-                          )}
-                        />
-                      </View>
-                      <View style={styles.flex}>
-                        <Button
-                          title="Decline"
-                          secondary
-                          disabled={Boolean(working)}
-                          onPress={() => void respondToWaiting(
-                            activeRide,
-                            activeWaitingRequest!.id,
-                            'DECLINE',
-                          )}
-                        />
-                      </View>
-                    </View>
-                  </View>
-                ) : null}
-                {activeRide.waitingSessions.find((session) => session.status === 'ACCEPTED') ? (
-                  <View style={styles.card}>
-                    <Text style={styles.cardTitle}>Waiting timer active</Text>
-                    <Text style={styles.bodyText}>
-                      {formatWaitingDuration(
-                        activeWaitingSession?.acceptedAt ?? null,
-                        currentTime,
-                      )}
-                    </Text>
-                    <Button
-                      title="Resume Ride"
-                      disabled={Boolean(working)}
-                      onPress={() => void respondToWaiting(
-                        activeRide,
-                        activeWaitingSession!.id,
-                        'RESUME',
-                      )}
-                    />
-                  </View>
-                ) : null}
-                {activeRideNextStatus ? (
-                  <Button
-                    title={
-                      working === `ride-${activeRide.id}`
-                        ? 'Updating…'
-                        : activeRide.status === 'TRIP_STARTED'
-                          ? activeRide.isRental
-                            ? 'Finalize rental & complete'
-                            : 'Complete trip · cash collected'
-                        : `Mark ${titleCase(activeRideNextStatus)}`
-                    }
-                    disabled={
-                      Boolean(working) ||
-                      Boolean(activeWaitingRequest) ||
-                      Boolean(activeWaitingSession)
-                    }
-                    onPress={() => void transitionRide(activeRide, activeRideNextStatus)}
-                  />
-                ) : null}
-                {canCancelRide(activeRide.status) ? (
-                  <Button
-                    title="Cancel ride"
-                    secondary
-                    disabled={Boolean(working)}
-                    onPress={() => void transitionRide(activeRide, 'CANCELLED')}
-                  />
-                ) : null}
-              </View>
-            ) : null}
-
-            <View style={styles.sectionHeading}>
-              <Text style={styles.sectionTitle}>Nearby requests</Text>
-              {profile?.isAvailable ? (
-                <Pressable accessibilityRole="button" onPress={() => void reloadDashboard()}>
-                  <Text style={styles.linkText}>Refresh</Text>
-                </Pressable>
-              ) : null}
-            </View>
-            {!profile?.isAvailable ? (
-              <EmptyState text="Go online to receive nearby ride requests." />
-            ) : requests.length === 0 ? (
-              <EmptyState text="No nearby requests right now. New offers refresh automatically." />
-            ) : (
-              requests.map((request) => (
-                <RequestCard
-                  key={request.id}
-                  request={request}
-                  now={currentTime}
-                  working={working === `accept-${request.id}` || working === `reject-${request.id}`}
-                  onAccept={() => void acceptRequest(request)}
-                  onReject={() => void rejectRequest(request)}
-                />
-              ))
-            )}
-
-            <View style={styles.sectionHeading}>
-              <Text style={styles.sectionTitle}>Notifications</Text>
-              <Text style={styles.smallMuted}>
-                {notifications.filter((notification) => !notification.isRead).length} unread
-              </Text>
-            </View>
-            {notifications.slice(0, 4).map((notification) => (
-              <NotificationCard
-                key={notification.id}
-                notification={notification}
-                onPress={() => void markRead(notification)}
-              />
-            ))}
-            {notifications.length === 0 ? <EmptyState text="No notifications yet." /> : null}
-          </>
-        ) : null}
-
-        {section === 'rides' ? (
-          <>
-            <Text style={styles.screenTitle}>Ride history</Text>
-            {rides.length ? rides.map((ride) => <RideCard key={ride.id} ride={ride} />) : (
-              <EmptyState text="Your accepted and completed rides will appear here." />
-            )}
-          </>
-        ) : null}
 
         {section === 'earnings' ? (
           <>
@@ -895,6 +869,29 @@ export default function IndexScreen() {
             {!rides.some((ride) => ride.status === 'TRIP_COMPLETED') ? (
               <EmptyState text="Completed rides and cash totals will appear after your first trip." />
             ) : null}
+          </>
+        ) : null}
+
+        {section === 'inbox' ? (
+          <>
+            <Text style={styles.screenTitle}>Inbox</Text>
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>No messages</Text>
+              <Text style={styles.smallMuted}>Pilot inbox updates will appear here.</Text>
+            </View>
+          </>
+        ) : null}
+
+        {section === 'menu' ? (
+          <>
+            <Text style={styles.screenTitle}>Menu</Text>
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Pilot account</Text>
+              <Text style={styles.smallMuted}>Phone · {profile?.phone}</Text>
+              <Text style={styles.smallMuted}>Name · {profile?.fullName ?? 'Not set'}</Text>
+              <Text style={styles.smallMuted}>Verification · {profile?.verificationStatus ?? 'PENDING'}</Text>
+              <Button title="Sign out" secondary onPress={() => void signOut()} />
+            </View>
           </>
         ) : null}
 
@@ -990,12 +987,65 @@ export default function IndexScreen() {
           </>
         ) : null}
       </ScrollView>
+      )}
 
-      <View style={styles.tabBar}>
-        <Tab title="Home" selected={section === 'home'} onPress={() => setSection('home')} />
-        <Tab title="Rides" selected={section === 'rides'} onPress={() => setSection('rides')} />
-        <Tab title="Earnings" selected={section === 'earnings'} onPress={() => setSection('earnings')} />
-        <Tab title="Profile" selected={section === 'profile'} onPress={() => setSection('profile')} />
+      <View
+        pointerEvents="box-none"
+        nativeID="pilot-tab-bar-positioner"
+        style={[styles.tabPositioner, { paddingBottom: Math.max(insets.bottom, 16) }]}
+      >
+        <View nativeID="pilot-tab-bar-container" style={styles.tabBar}>
+          <BlurView
+            intensity={Platform.OS === 'web' ? 8 : 8}
+            tint="default"
+            pointerEvents="none"
+            style={styles.tabBlur}
+          />
+          <View style={styles.tabs}>
+            {tabPositions[section] ? (
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.movingIndicator, { transform: [{ translateX: movingX }] }]}
+              />
+            ) : null}
+            <Tab
+              title="Home"
+              icon={House}
+              section="home"
+              selected={section === 'home'}
+              tabPositions={tabPositions}
+              setTabPositions={setTabPositions}
+              onPress={() => setSection('home')}
+            />
+            <Tab
+              title="Earnings"
+              icon={WalletCards}
+              section="earnings"
+              selected={section === 'earnings'}
+              tabPositions={tabPositions}
+              setTabPositions={setTabPositions}
+              onPress={() => setSection('earnings')}
+            />
+            <Tab
+              title="Inbox"
+              icon={Inbox}
+              section="inbox"
+              selected={section === 'inbox'}
+              tabPositions={tabPositions}
+              setTabPositions={setTabPositions}
+              onPress={() => setSection('inbox')}
+            />
+            <Tab
+              title="Menu"
+              icon={MenuIcon}
+              section="menu"
+              selected={section === 'menu'}
+              tabPositions={tabPositions}
+              setTabPositions={setTabPositions}
+              onPress={() => setSection('menu')}
+            />
+          </View>
+        </View>
       </View>
     </SafeAreaView>
   );
@@ -1011,7 +1061,7 @@ function RideDetails({ ride }: { ride: DriverRide }) {
       </Text>
       {ride.isRental ? (
         <Text style={styles.smallMuted}>
-          {ride.rentalTripType === 'ROUND_TRIP' ? 'Round-trip' : 'One-way'} rental fare uses actual distance, accepted waiting, and actual toll/parking.
+          {ride.rentalPackageHours} Hour rental · package fare with independent distance and time overage.
         </Text>
       ) : null}
       <Text style={styles.smallMuted}>Payment · Cash · {titleCase(ride.paymentStatus)}</Text>
@@ -1044,7 +1094,7 @@ function RequestCard({
       <Text style={styles.bodyText}>Pickup · {request.pickup.label} — {request.pickup.address}</Text>
       <Text style={styles.bodyText}>Dropoff · {request.dropoff.label} — {request.dropoff.address}</Text>
       <Text style={styles.smallStrong}>
-        {request.isRental ? `${request.rentalTripType === 'ROUND_TRIP' ? 'Round trip' : 'One way'} rental · ${request.serviceTypeName} · ` : ''}
+        {request.isRental ? `${request.rentalPackageHours} Hour rental · ${request.serviceTypeName} · ` : ''}
         {request.distanceKm.toFixed(2)} km · {Math.round(request.estimatedDurationMinutes)} min · Cash
       </Text>
       <View style={styles.buttonRow}>
@@ -1169,15 +1219,43 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function Tab({
   title,
+  icon: IconComponent,
+  section,
   selected,
+  tabPositions,
+  setTabPositions,
   onPress,
 }: {
   title: string;
+  icon: LucideIcon;
+  section: AppSection;
   selected: boolean;
+  tabPositions: Partial<Record<AppSection, { x: number; width: number }>>;
+  setTabPositions: Dispatch<
+    SetStateAction<Partial<Record<AppSection, { x: number; width: number }>>>
+  >;
   onPress: () => void;
 }) {
   return (
-    <Pressable accessibilityRole="tab" accessibilityState={{ selected }} onPress={onPress} style={styles.tab}>
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      onLayout={(event) => {
+        const { x, width } = event.nativeEvent.layout;
+        const previous = tabPositions[section];
+        if (previous?.x === x && previous.width === width) return;
+        setTabPositions((current) => ({ ...current, [section]: { x, width } }));
+      }}
+      style={styles.tab}
+    >
+      <View style={[styles.tabIcon, selected && styles.selectedTabIcon]}>
+        <IconComponent
+          color={selected ? '#FFFFFF' : '#666666'}
+          size={20}
+          strokeWidth={selected ? 2 : 1.7}
+        />
+      </View>
       <Text style={[styles.tabText, selected && styles.selectedTabText]}>{title}</Text>
     </Pressable>
   );
@@ -1198,6 +1276,82 @@ const COLORS = {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   safeArea: { flex: 1, backgroundColor: COLORS.background },
+  homeScroll: { flex: 1 },
+  homeStage: { flex: 1, width: '100%', backgroundColor: '#E5E7E2', overflow: 'hidden' },
+  homeMapContainer: { flex: 1, width: '100%', backgroundColor: '#E5E7E2' },
+  fullMap: { ...StyleSheet.absoluteFill, left: 0, right: 0, bottom: 0, top: 0 },
+  earningsPill: {
+    position: 'absolute',
+    top: 12,
+    alignSelf: 'center',
+    height: 38,
+    minWidth: 112,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderRadius: 8,
+    backgroundColor: '#000000',
+  },
+  rupeeSymbol: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  earningsDigital: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    lineHeight: 24,
+    fontVariant: ['tabular-nums'],
+  },
+  bottomSheet: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 88,
+    height: 178,
+    borderRadius: 24,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.08)',
+  },
+  sheetHandle: {
+    width: 42,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#D4D7D0',
+  },
+  sheetHandleArea: { height: 16, alignItems: 'center', justifyContent: 'center' },
+  dutyButton: {
+    position: 'absolute',
+    left: 18,
+    top: 24,
+    height: 54,
+    width: 132,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 27,
+  },
+  dutyOn: { backgroundColor: '#22A447' },
+  dutyOff: { backgroundColor: '#D84A3A' },
+  dutyButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
+  gpsButton: {
+    position: 'absolute',
+    right: 18,
+    top: 24,
+    width: 54,
+    height: 54,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 27,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#C8CDD4',
+  },
+  gpsIcon: { color: '#4285F4', fontSize: 30, lineHeight: 34 },
+  sheetStatus: { position: 'absolute', left: 18, right: 18, top: 88, height: 58 },
+  sheetTitle: { color: '#10120E', fontSize: 18, fontWeight: '900' },
+  searchingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 5 },
+  searchingDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#22A447' },
+  searchingText: { color: '#687064', fontSize: 13, fontWeight: '700' },
+  sheetContent: { position: 'absolute', left: 18, right: 18, top: 146, bottom: 10 },
   centered: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -1206,18 +1360,37 @@ const styles = StyleSheet.create({
     padding: 24,
     gap: 12,
   },
-  authContent: { flexGrow: 1, justifyContent: 'center', padding: 24 },
-  content: { padding: 18, paddingBottom: 36, gap: 14 },
+  authContent: { flexGrow: 1, justifyContent: 'center', padding: 20, paddingTop: 32, paddingBottom: 32 },
+  content: { paddingHorizontal: 24, paddingTop: 18, paddingBottom: 36, gap: 14 },
   header: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
+    minHeight: 74,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    paddingHorizontal: 24,
+    backgroundColor: '#000000',
+  },
+  brandWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  brandLogo: { width: 108, height: 24 },
+  headerAction: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.4)',
+    borderRadius: 20,
+    backgroundColor: 'transparent',
+    marginLeft: 8,
   },
   brand: { color: COLORS.ink, fontSize: 24, fontWeight: '900', letterSpacing: 4 },
+  brandName: { color: COLORS.ink, fontSize: 16, fontWeight: '900', letterSpacing: 1.2 },
+  authLogo: { width: 220, height: 96, alignSelf: 'center', marginBottom: 10 },
   headerSubtitle: { color: COLORS.muted, fontSize: 10, fontWeight: '800', letterSpacing: 2 },
   screenTitle: { color: COLORS.ink, fontSize: 23, fontWeight: '800', marginTop: 8 },
   welcomeRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 2 },
@@ -1322,16 +1495,51 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
   },
   unreadNotification: { borderLeftWidth: 4, borderLeftColor: COLORS.accent },
-  tabBar: {
-    flexDirection: 'row',
-    paddingTop: 8,
-    paddingBottom: 6,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    backgroundColor: COLORS.surface,
+  tabPositioner: {
+    position: 'absolute',
+    right: 16,
+    bottom: 0,
+    left: 16,
+    zIndex: 20,
+    alignItems: 'center',
   },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 42 },
-  tabText: { color: COLORS.muted, fontSize: 12, fontWeight: '700' },
-  selectedTabText: { color: COLORS.ink, fontWeight: '900' },
+  tabBar: {
+    width: '100%',
+    maxWidth: 390,
+    minHeight: 72,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+    borderRadius: 40,
+    backgroundColor: 'rgba(255,255,255,0.025)',
+  },
+  tabBlur: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 0,
+  },
+  tabs: {
+    width: '100%',
+    minHeight: 70,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingTop: 8,
+    paddingBottom: 8,
+    paddingHorizontal: 8,
+  },
+  movingIndicator: {
+    position: 'absolute',
+    top: 11,
+    left: 0,
+    width: 42,
+    height: 34,
+    borderRadius: 18,
+    backgroundColor: '#000000',
+  },
+  tab: { flex: 1, minWidth: 0, minHeight: 60, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  tabIcon: { width: 42, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: 'transparent' },
+  selectedTabIcon: { backgroundColor: 'transparent' },
+  tabText: { color: '#666666', fontSize: 10, fontWeight: '500' },
+  selectedTabText: { color: '#000000', fontWeight: '700' },
   signOut: { padding: 8 },
 });

@@ -38,6 +38,7 @@ export function createDriverAuthRouter(authService: DriverAuthService): Router {
         data: {
           message: 'If this number can receive a code, one has been sent.',
           expiresIn: result.expiresIn,
+          accountExists: result.accountExists,
           ...(localDevelopmentRequest && result.developmentCode
             ? { developmentOtp: result.developmentCode }
             : {}),
@@ -60,6 +61,8 @@ export function createDriverAuthRouter(authService: DriverAuthService): Router {
         phone: string;
         otp: string;
         fullName?: string;
+        firstName?: string;
+        surname?: string;
       });
       response.json({ success: true, data: result });
     },

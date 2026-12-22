@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { createAuthRouter } from '../src/routes/auth.js';
 import { createCustomerRouter } from '../src/routes/customer/index.js';
 import { errorHandler } from '../src/middleware/errorHandler.js';
-import { generateOtp } from '../src/auth/crypto.js';
+import { generateOtp, issueAccessToken, verifyAccessToken } from '../src/auth/crypto.js';
 import { CustomerAuthService } from '../src/auth/service.js';
 import type {
   AuthRepository,
@@ -32,14 +32,15 @@ class InMemoryAuthRepository implements AuthRepository {
   readonly users = new Map<string, CustomerAuthUser>();
   readonly sessions = new Map<string, SessionRecord>();
 
-  async getActiveOtpChallenge(phone: string): Promise<OtpChallengeRecord | null> {
+  async getActiveOtpChallenge(phone: string, authContext: 'CUSTOMER' | 'DRIVER'): Promise<OtpChallengeRecord | null> {
     return this.challenges
-      .filter((challenge) => challenge.phone === phone && !challenge.consumedAt)
+      .filter((challenge) => challenge.phone === phone && challenge.authContext === authContext && !challenge.consumedAt)
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())[0] ?? null;
   }
 
   async createOtpChallenge(data: {
     phone: string;
+    authContext: 'CUSTOMER' | 'DRIVER';
     codeHash: string;
     expiresAt: Date;
     now: Date;
@@ -48,18 +49,21 @@ class InMemoryAuthRepository implements AuthRepository {
     maxSends: number;
   }): Promise<OtpChallengeCreationResult> {
     const latest = this.challenges
-      .filter((challenge) => challenge.phone === data.phone)
+      .filter((challenge) => challenge.phone === data.phone && challenge.authContext === data.authContext)
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())[0];
     if (latest && data.now.getTime() - latest.createdAt.getTime() < data.cooldownMilliseconds) {
       return { kind: 'cooldown' };
     }
     const recentSends = this.challenges.filter(
-      (challenge) => challenge.phone === data.phone && challenge.createdAt >= data.sendWindowStart,
+      (challenge) =>
+        challenge.phone === data.phone &&
+        challenge.authContext === data.authContext &&
+        challenge.createdAt >= data.sendWindowStart,
     ).length;
     if (recentSends >= data.maxSends) return { kind: 'limit' };
 
     for (const challenge of this.challenges) {
-      if (challenge.phone === data.phone && !challenge.consumedAt) {
+      if (challenge.phone === data.phone && challenge.authContext === data.authContext && !challenge.consumedAt) {
         challenge.consumedAt = data.now;
       }
     }
@@ -67,6 +71,7 @@ class InMemoryAuthRepository implements AuthRepository {
     const challenge: OtpChallengeRecord = {
       id: randomUUID(),
       phone: data.phone,
+      authContext: data.authContext,
       codeHash: data.codeHash,
       expiresAt: data.expiresAt,
       attempts: 0,
@@ -297,6 +302,48 @@ test('expired OTP is rejected', async () => {
     service.verifyOtp({ phone, otp: otpProvider.code, fullName: 'Test User' }),
     'OTP_EXPIRED',
   );
+});
+
+test('Customer and Pilot OTP challenges are isolated for the same phone', async () => {
+  const { repository } = createHarness();
+  const phone = '+919876543230';
+  await repository.createOtpChallenge({
+    phone,
+    authContext: 'CUSTOMER',
+    codeHash: 'a'.repeat(64),
+    expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+    now: new Date(),
+    cooldownMilliseconds: 60 * 1000,
+    sendWindowStart: new Date(Date.now() - 60 * 60 * 1000),
+    maxSends: 5,
+  });
+  await repository.createOtpChallenge({
+    phone,
+    authContext: 'DRIVER',
+    codeHash: 'b'.repeat(64),
+    expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+    now: new Date(Date.now() + 61 * 1000),
+    cooldownMilliseconds: 60 * 1000,
+    sendWindowStart: new Date(Date.now() - 60 * 60 * 1000),
+    maxSends: 5,
+  });
+  const customer = await repository.getActiveOtpChallenge(phone, 'CUSTOMER');
+  const pilot = await repository.getActiveOtpChallenge(phone, 'DRIVER');
+  assert.equal(customer?.authContext, 'CUSTOMER');
+  assert.equal(pilot?.authContext, 'DRIVER');
+  assert.notEqual(customer?.codeHash, pilot?.codeHash);
+});
+
+test('Customer and Pilot access tokens cannot authenticate across account types', () => {
+  const now = new Date('2026-11-10T00:00:00.000Z');
+  const secret = 'test-cross-account-token-secret-0123456789';
+  const customer = issueAccessToken('customer-user', 'customer-session', secret, now, 'CUSTOMER');
+  const pilot = issueAccessToken('pilot-user', 'pilot-session', secret, now, 'DRIVER');
+
+  assert.ok(verifyAccessToken(customer.token, secret, now, 'CUSTOMER'));
+  assert.equal(verifyAccessToken(customer.token, secret, now, 'DRIVER'), null);
+  assert.ok(verifyAccessToken(pilot.token, secret, now, 'DRIVER'));
+  assert.equal(verifyAccessToken(pilot.token, secret, now, 'CUSTOMER'), null);
 });
 
 test('OTP cannot be reused after successful registration', async () => {

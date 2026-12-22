@@ -101,6 +101,9 @@ export class GoogleRoutesClient {
         },
         body: JSON.stringify({
           origin: { location: { latLng: { latitude: origin.latitude, longitude: origin.longitude } } },
+          intermediates: (options.stops ?? []).map((stop) => ({
+            location: { latLng: { latitude: stop.latitude, longitude: stop.longitude } },
+          })),
           destination: { location: { latLng: { latitude: destination.latitude, longitude: destination.longitude } } },
           travelMode: 'DRIVE',
           routingPreference: 'TRAFFIC_AWARE',

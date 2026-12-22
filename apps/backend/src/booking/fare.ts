@@ -63,6 +63,29 @@ export const cabTariffs = {
 } as const;
 
 export type CabTariffCode = keyof typeof cabTariffs;
+export const twoWheelerTariffs = {
+  BIKE: {
+    name: 'RAVERO Bike',
+    baseFarePaise: 2_800,
+    platformFeePaise: 0,
+    slabs: [
+      { upperBoundCm: 1_000_000, ratePaisePerKm: 700, label: '2–10 km' },
+      { upperBoundCm: 1_500_000, ratePaisePerKm: 800, label: '10–15 km' },
+      { upperBoundCm: Number.POSITIVE_INFINITY, ratePaisePerKm: 850, label: 'Above 15 km' },
+    ],
+  },
+  SCOOTY: {
+    name: 'RAVERO Scooty',
+    baseFarePaise: 3_200,
+    platformFeePaise: 0,
+    slabs: [
+      { upperBoundCm: 1_000_000, ratePaisePerKm: 1_100, label: '2–10 km' },
+      { upperBoundCm: Number.POSITIVE_INFINITY, ratePaisePerKm: 900, label: 'Above 10 km' },
+    ],
+  },
+} as const;
+export type TwoWheelerTariffCode = keyof typeof twoWheelerTariffs;
+
 export const acTariffByNonAc = {
   CAB_ECO_NON_AC: 'CAB_ECO_AC',
   CAB_PREMIUM_NON_AC: 'CAB_PREMIUM_AC',
@@ -72,6 +95,10 @@ export type CabNonAcTariffCode = keyof typeof acTariffByNonAc;
 
 export function isCabTariffCode(code: string): code is CabTariffCode {
   return Object.prototype.hasOwnProperty.call(cabTariffs, code);
+}
+
+export function isTwoWheelerTariffCode(code: string): code is TwoWheelerTariffCode {
+  return Object.prototype.hasOwnProperty.call(twoWheelerTariffs, code);
 }
 
 export function isCabNonAcTariffCode(code: string): code is CabNonAcTariffCode {
@@ -93,7 +120,7 @@ export interface AutoFare {
   baseAmount: number;
   distanceAmount: number;
   timeAmount: 0;
-  platformFeeAmount: 0;
+  platformFeeAmount: number;
   driverCommissionAmount: 0;
   totalAmount: number;
   roundingPolicy: typeof AUTO_FARE_ROUNDING_POLICY;
@@ -111,6 +138,88 @@ export interface CabFareAdjustment {
   acRemainingFareAmount: number;
   finalFareAmount: number;
   distanceBreakdown: FareSlabBreakdown[];
+}
+
+function formatPaisePerKilometer(ratePaisePerKm: number): string {
+  const ratePerKm = ratePaisePerKm / Number(PAISE_PER_RUPEE);
+  return ratePaisePerKm % Number(PAISE_PER_RUPEE) === 0
+    ? ratePerKm.toFixed(0)
+    : ratePerKm.toFixed(2);
+}
+
+export function calculateTwoWheelerFare(
+  distanceMeters: unknown,
+  tariffCode: TwoWheelerTariffCode,
+): AutoFare {
+  const distanceCm = toDistanceCentimeters(distanceMeters);
+  const tariff = twoWheelerTariffs[tariffCode];
+  const denominator = CENTIMETERS_PER_KILOMETER;
+  const baseDistanceCm = 200_000;
+  let previousUpperBoundCm = baseDistanceCm;
+  let distancePaiseNumerator = 0n;
+  const slabNumerators: {
+    label: string;
+    distanceCm: number;
+    ratePaisePerKm: number;
+    numerator: bigint;
+  }[] = [];
+
+  for (const slab of tariff.slabs) {
+    const slabDistanceCm = Math.max(
+      0,
+      Math.min(distanceCm, slab.upperBoundCm) - previousUpperBoundCm,
+    );
+    if (slabDistanceCm > 0) {
+      const numerator = BigInt(slabDistanceCm) * BigInt(slab.ratePaisePerKm);
+      distancePaiseNumerator += numerator;
+      slabNumerators.push({
+        label: `${slab.label} at ₹${formatPaisePerKilometer(slab.ratePaisePerKm)}/km`,
+        distanceCm: slabDistanceCm,
+        ratePaisePerKm: slab.ratePaisePerKm,
+        numerator,
+      });
+    }
+    previousUpperBoundCm = slab.upperBoundCm;
+  }
+
+  const distancePaise = (distancePaiseNumerator + denominator / 2n) / denominator;
+  const roundedSlabAmounts = slabNumerators.map((slab) =>
+    Number((slab.numerator + denominator / 2n) / denominator),
+  );
+  const roundedSlabTotal = roundedSlabAmounts.reduce((sum, amount) => sum + amount, 0);
+  if (roundedSlabAmounts.length > 0) {
+    roundedSlabAmounts[roundedSlabAmounts.length - 1] += Number(distancePaise) - roundedSlabTotal;
+  }
+
+  const baseFarePaise = BigInt(tariff.baseFarePaise);
+  const platformFeePaise = BigInt(tariff.platformFeePaise);
+  const totalPaise = baseFarePaise + distancePaise + platformFeePaise;
+
+  return {
+    distanceMeters: distanceCm / 100,
+    distanceKm: distanceCm / 100_000,
+    baseAmount: tariff.baseFarePaise / Number(PAISE_PER_RUPEE),
+    distanceAmount: Number(distancePaise) / Number(PAISE_PER_RUPEE),
+    timeAmount: 0,
+    platformFeeAmount: Number(platformFeePaise) / Number(PAISE_PER_RUPEE),
+    driverCommissionAmount: 0,
+    totalAmount: Number(totalPaise) / Number(PAISE_PER_RUPEE),
+    roundingPolicy: AUTO_FARE_ROUNDING_POLICY,
+    distanceBreakdown: [
+      {
+        label: 'First 2 km fixed fare',
+        distanceKm: Math.min(distanceCm, baseDistanceCm) / 100_000,
+        ratePerKm: null,
+        amount: Number(baseFarePaise) / Number(PAISE_PER_RUPEE),
+      },
+      ...slabNumerators.map((slab, index) => ({
+        label: slab.label,
+        distanceKm: slab.distanceCm / 100_000,
+        ratePerKm: slab.ratePaisePerKm / Number(PAISE_PER_RUPEE),
+        amount: roundedSlabAmounts[index] / Number(PAISE_PER_RUPEE),
+      })),
+    ],
+  };
 }
 
 function toDistanceCentimeters(distanceMeters: unknown, allowZero = false): number {

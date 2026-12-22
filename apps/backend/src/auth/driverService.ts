@@ -68,11 +68,12 @@ export class DriverAuthService {
     this.now = options.now ?? (() => new Date());
   }
 
-  async sendOtp(phone: string): Promise<{ expiresIn: number; developmentCode?: string }> {
+  async sendOtp(phone: string): Promise<{ expiresIn: number; developmentCode?: string; accountExists: boolean }> {
     const now = this.now();
     const code = generateOtp();
     const creation = await this.repository.createOtpChallenge({
       phone,
+      authContext: 'DRIVER',
       codeHash: hashOtp(phone, code, this.options.otpHashSecret),
       expiresAt: new Date(now.getTime() + OTP_LIFETIME_MS),
       now,
@@ -92,6 +93,7 @@ export class DriverAuthService {
       return {
         expiresIn: OTP_LIFETIME_MS / 1000,
         developmentCode: delivery.developmentCode,
+        accountExists: Boolean(await this.repository.getDriverByPhone(phone)),
       };
     } catch (error) {
       await this.repository.cancelOtpChallenge(creation.challenge.id, now);
@@ -103,9 +105,11 @@ export class DriverAuthService {
     phone: string;
     otp: string;
     fullName?: string;
+    firstName?: string;
+    surname?: string;
   }): Promise<DriverAuthTokenResponse> {
     const now = this.now();
-    const challenge = await this.repository.getActiveOtpChallenge(data.phone);
+    const challenge = await this.repository.getActiveOtpChallenge(data.phone, 'DRIVER');
     if (!challenge) {
       throw new AppError(400, 'OTP_NOT_FOUND', 'No active code is available for this number.');
     }
@@ -122,7 +126,7 @@ export class DriverAuthService {
       if (!incremented) {
         throw new AppError(429, 'OTP_ATTEMPTS_EXCEEDED', 'Too many incorrect attempts. Request a new code.');
       }
-      const updatedChallenge = await this.repository.getActiveOtpChallenge(data.phone);
+      const updatedChallenge = await this.repository.getActiveOtpChallenge(data.phone, 'DRIVER');
       if (updatedChallenge && updatedChallenge.attempts >= updatedChallenge.maxAttempts) {
         throw new AppError(429, 'OTP_ATTEMPTS_EXCEEDED', 'Too many incorrect attempts. Request a new code.');
       }
@@ -130,8 +134,13 @@ export class DriverAuthService {
     }
 
     const existingDriver = await this.repository.getDriverByPhone(data.phone);
-    if ((!existingDriver || !existingDriver.firstName) && !data.fullName) {
-      throw new AppError(400, 'DRIVER_DETAILS_REQUIRED', 'Full name is required to create a driver profile.');
+    const fullName =
+      data.fullName?.trim() ||
+      (data.firstName?.trim() && data.surname?.trim()
+        ? `${data.firstName.trim()} ${data.surname.trim()}`
+        : undefined);
+    if ((!existingDriver || !existingDriver.firstName) && !fullName) {
+      throw new AppError(400, 'DRIVER_DETAILS_REQUIRED', 'First name and surname are required to create a pilot profile.');
     }
 
     const consumed = await this.repository.consumeOtpChallenge(challenge.id, candidateHash, now);
@@ -142,7 +151,7 @@ export class DriverAuthService {
     const refresh = createRefreshToken();
     const result = await this.repository.createDriverSession({
       phone: data.phone,
-      fullName: data.fullName,
+      fullName,
       sessionId: refresh.id,
       refreshTokenHash: hashRefreshToken(refresh.token),
       expiresAt: new Date(now.getTime() + REFRESH_TOKEN_LIFETIME_MS),

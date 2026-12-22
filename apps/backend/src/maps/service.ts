@@ -75,6 +75,7 @@ export class MapsService {
     destination: Coordinates,
     profile: string,
     alternatives = true,
+    stops: Coordinates[] = [],
   ): Promise<RouteResult[]> {
     this.validateProfile(profile);
     const key = `route:${JSON.stringify([
@@ -82,11 +83,12 @@ export class MapsService {
       this.coordinateKey(origin),
       this.coordinateKey(destination),
       alternatives,
+      stops.map((stop) => this.coordinateKey(stop)),
     ])}`;
     const cached = this.cache.get(key);
     if (cached) return cached as RouteResult[];
 
-    const routes = await this.options.routing.route(origin, destination, { profile, alternatives });
+    const routes = await this.options.routing.route(origin, destination, { profile, alternatives, stops });
     this.cache.set(key, routes, Math.min(this.options.cacheTtlSeconds, 60));
     return routes;
   }

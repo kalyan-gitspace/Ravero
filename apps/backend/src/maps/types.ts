@@ -98,4 +98,5 @@ export interface SearchOptions {
 export interface RouteOptions {
   profile: string;
   alternatives?: boolean;
+  stops?: Coordinates[];
 }

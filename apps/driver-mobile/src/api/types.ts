@@ -48,7 +48,9 @@ export interface DriverProfile extends DriverProfileResponse {
 export interface DriverRideRequest {
   id: string;
   isRental: boolean;
-  rentalTripType: 'ONE_WAY' | 'ROUND_TRIP';
+  rentalPackageHours: number;
+  rentalIncludedKm?: number;
+  rentalOriginalDistanceMeters?: number;
   serviceTypeName: string;
   pickup: { label: string; address: string; latitude: number; longitude: number };
   dropoff: { label: string; address: string; latitude: number; longitude: number };
@@ -71,7 +73,9 @@ export interface DriverRide {
   estimatedDurationMinutes: number;
   estimatedFare: number;
   isRental: boolean;
-  rentalTripType: 'ONE_WAY' | 'ROUND_TRIP';
+  rentalPackageHours: number;
+  rentalIncludedKm?: number;
+  rentalOriginalDistanceMeters?: number;
   waitingSessions: {
     id: string;
     status: string;
@@ -90,6 +94,7 @@ export interface DriverEarnings {
   completedRideCount: number;
   todayRideCount: number;
   totalEarnings: number;
+  todayEarnings: number;
   cashCollected: number;
   driverCommission: 0;
   platformFee: 0;

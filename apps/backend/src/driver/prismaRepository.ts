@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../errors/AppError.js';
 import { calculateCabFareAfterAcActivation, isCabNonAcTariffCode, isCabTariffCode } from '../booking/fare.js';
-import { calculateRentalFare, calculateRentalWaitingCharge } from '../booking/rentalFare.js';
+import { calculateRentalFare } from '../booking/rentalFare.js';
 import { prisma } from '../db/client.js';
 import type {
   DriverCoordinates,
@@ -61,6 +61,8 @@ const activeRideStatuses = ['ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'TR
 
 function isDriverVerified(profile: DriverProfileWithVerification): boolean {
   const supportedVehicleSlugs = new Set([
+    'bike',
+    'scooty',
     'auto',
     'cab-eco-non-ac',
     'cab-eco-ac',
@@ -159,7 +161,11 @@ function mapRide(booking: DriverBookingWithRelations): DriverRideRecord {
     estimatedDurationMinutes: booking.fareEstimate.estimatedDurationSeconds / 60,
     estimatedFare: Number(booking.paymentRecords[0]?.amount ?? booking.fareEstimate.totalAmount),
     isRental: booking.isRental,
-    rentalTripType: booking.rentalTripType,
+    rentalPackageHours: booking.rentalPackageHours,
+    rentalIncludedKm: booking.rentalIncludedKm,
+    rentalOriginalDistanceMeters: booking.rentalOriginalDistanceMeters === null ? undefined : Number(booking.rentalOriginalDistanceMeters),
+    rentalOriginalDestinationLatitude: booking.rentalOriginalDestinationLatitude === null ? undefined : Number(booking.rentalOriginalDestinationLatitude),
+    rentalOriginalDestinationLongitude: booking.rentalOriginalDestinationLongitude === null ? undefined : Number(booking.rentalOriginalDestinationLongitude),
     waitingSessions: booking.rentalWaitingSessions.map((session) => ({
       id: session.id,
       status: session.status,
@@ -466,7 +472,7 @@ export class PrismaDriverRepository implements DriverRepository {
               {
                 isRental: false,
                 serviceType: {
-                  code: 'AUTO',
+                  code: { in: ['BIKE', 'SCOOTY', 'AUTO'] },
                   active: true,
                   vehicleCategoryId: { in: activeVehicleCategoryIds },
                 },
@@ -527,7 +533,9 @@ export class PrismaDriverRepository implements DriverRepository {
       offers.push({
         id: booking.id,
         isRental: booking.isRental,
-        rentalTripType: booking.rentalTripType,
+        rentalPackageHours: booking.rentalPackageHours,
+        rentalIncludedKm: booking.rentalIncludedKm,
+        rentalOriginalDistanceMeters: booking.rentalOriginalDistanceMeters === null ? undefined : Number(booking.rentalOriginalDistanceMeters),
         serviceTypeName: booking.serviceType.name,
         pickup: {
           label: booking.pickupAddress.label,
@@ -909,14 +917,8 @@ export class PrismaDriverRepository implements DriverRepository {
         if (session.status !== 'ACCEPTED' || !session.acceptedAt) {
           throw new AppError(409, 'RENTAL_WAITING_TRANSITION_INVALID', 'There is no accepted waiting session to resume.');
         }
-        if (!isCabTariffCode(booking.serviceType.code) || booking.rentalWaitingRatePerMinute === null) {
-          throw new AppError(500, 'RENTAL_TARIFF_MISSING', 'The rental waiting tariff is not configured.');
-        }
         const durationSeconds = Math.max(0, Math.floor((now.getTime() - session.acceptedAt.getTime()) / 1000));
-        const chargeAmount = calculateRentalWaitingCharge(
-          durationSeconds,
-          Number(booking.rentalWaitingRatePerMinute),
-        );
+        const chargeAmount = 0;
         updated = await transaction.rentalWaitingSession.update({
           where: { id: session.id },
           data: {
@@ -986,19 +988,16 @@ export class PrismaDriverRepository implements DriverRepository {
         throw new AppError(500, 'RENTAL_TARIFF_MISSING', 'The rental tariff or fare estimate is not configured.');
       }
 
-      const waitingSeconds = booking.rentalWaitingSessions
-        .filter((session) => session.status === 'ENDED')
-        .reduce((total, session) => total + session.durationSeconds, 0);
+      const actualDurationSeconds = booking.startedAt
+        ? Math.max(0, Math.floor((now.getTime() - booking.startedAt.getTime()) / 1000))
+        : 0;
       const fare = calculateRentalFare(
         actualDistanceMeters,
         booking.serviceType.code,
-        waitingSeconds,
+        booking.rentalPackageHours,
+        actualDurationSeconds,
         tollsAmount,
         parkingAmount,
-        {
-          ratePerKm: Number(booking.rentalRatePerKm),
-          waitingRatePerMinute: Number(booking.rentalWaitingRatePerMinute),
-        },
       );
       const pointsRedeemed = Number(booking.titaniumPointsRedeemed);
       const retainedPoints = Math.min(pointsRedeemed, Math.floor(fare.totalAmount * 2 + 0.000001));
@@ -1044,15 +1043,17 @@ export class PrismaDriverRepository implements DriverRepository {
         where: { bookingId },
         data: {
           distanceMeters: actualDistanceMeters,
-          baseFare: 0,
-          distanceFare: fare.distanceAmount,
-          timeFare: fare.waitingAmount,
+          baseFare: fare.packageFare,
+          distanceFare: fare.extraDistanceAmount,
+          timeFare: fare.extraTimeAmount,
           totalAmount: finalFare,
           breakdowns: {
             deleteMany: {},
             create: [
-              { label: `Rental distance · ₹${fare.ratePerKm.toFixed(2)}/km`, amount: fare.distanceAmount, type: 'DISTANCE' },
-              { label: `Accepted waiting · ${waitingSeconds} seconds`, amount: fare.waitingAmount, type: 'WAITING' },
+              { label: `Package fare · ${fare.packageHours} Hours`, amount: fare.packageFare, type: 'BASE' },
+              ...(fare.extraDistanceAmount > 0 ? [{ label: `Extra distance · ${fare.extraDistanceKm.toFixed(2)} km at ₹${fare.ratePerKm.toFixed(2)}/km`, amount: fare.extraDistanceAmount, type: 'DISTANCE' }] : []),
+              ...(fare.extraTimeAmount > 0 ? [{ label: `Extra time · ${fare.extraTimeMinutes} min at ₹${fare.waitingRatePerMinute.toFixed(2)}/min`, amount: fare.extraTimeAmount, type: 'WAITING' }] : []),
+              { label: 'Platform fee', amount: 0, type: 'FEE' },
               ...(tollsAmount > 0 ? [{ label: 'Tolls at actuals', amount: fare.tollsAmount, type: 'TOLL' }] : []),
               ...(parkingAmount > 0 ? [{ label: 'Parking at actuals', amount: fare.parkingAmount, type: 'PARKING' }] : []),
               ...(discountAmount > 0
@@ -1073,7 +1074,7 @@ export class PrismaDriverRepository implements DriverRepository {
         data: {
           userId: booking.customerId,
           title: 'Rental fare finalized',
-          body: `Actual distance and accepted waiting sessions were included. Final fare: ₹${finalFare.toFixed(2)}.`,
+          body: `Rental package and applicable overage charges finalized. Final fare: ₹${finalFare.toFixed(2)}.`,
           type: 'BOOKING',
           metadata: { bookingId },
         },
@@ -1239,6 +1240,17 @@ export class PrismaDriverRepository implements DriverRepository {
           sum + booking.paymentRecords.reduce((amount, payment) => amount + Number(payment.amount), 0),
         0,
       ),
+      todayEarnings: completed
+        .filter(
+          (booking) =>
+            booking.completedAt !== null &&
+            booking.completedAt >= dayStartsAt,
+        )
+        .reduce(
+          (sum, booking) =>
+            sum + booking.paymentRecords.reduce((amount, payment) => amount + Number(payment.amount), 0),
+          0,
+        ),
       cashCollected: completed.reduce(
         (sum, booking) =>
           sum + booking.paymentRecords.reduce((amount, payment) => amount + Number(payment.amount), 0),

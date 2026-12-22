@@ -20,6 +20,11 @@ enum UserStatus {
   PENDING_VERIFICATION
 }
 
+enum AuthContext {
+  CUSTOMER
+  DRIVER
+}
+
 enum RentalTripType {
   ONE_WAY
   ROUND_TRIP
@@ -64,7 +69,7 @@ model RolePermission {
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   email           String?    @unique @db.VarChar(255)
-  phone           String?    @unique @db.VarChar(20)
+  phone           String?    @db.VarChar(20)
   passwordHash    String?    @db.VarChar(255)
   status          UserStatus @default(ACTIVE)
   isEmailVerified Boolean    @default(false)
@@ -110,6 +115,7 @@ model UserRoleAssignment {
 model UserSession {
   id               String    @id @default(uuid()) @db.Uuid
   userId           String    @db.Uuid
+  authContext      AuthContext @default(CUSTOMER)
   refreshTokenHash String    @unique @db.VarChar(64)
   deviceName       String?   @db.VarChar(128)
   ipAddress        String?   @db.VarChar(64)
@@ -128,6 +134,7 @@ model UserSession {
 model CustomerProfile {
   id              String    @id @default(uuid()) @db.Uuid
   userId          String    @unique @db.Uuid
+  phone           String    @unique @db.VarChar(20)
   firstName       String?   @db.VarChar(100)
   lastName        String?   @db.VarChar(100)
   profileImageUrl String?   @db.VarChar(512)
@@ -149,6 +156,7 @@ model CustomerProfile {
 model OtpChallenge {
   id          String    @id @default(uuid()) @db.Uuid
   phone       String    @db.VarChar(16)
+  authContext AuthContext @default(CUSTOMER)
   codeHash    String    @db.VarChar(64)
   expiresAt   DateTime
   attempts    Int       @default(0)
@@ -165,6 +173,7 @@ model OtpChallenge {
 model DriverProfile {
   id                  String    @id @default(uuid()) @db.Uuid
   userId              String    @unique @db.Uuid
+  phone               String    @unique @db.VarChar(20)
   firstName           String?   @db.VarChar(100)
   lastName            String?   @db.VarChar(100)
   dateOfBirth         DateTime?
@@ -346,6 +355,13 @@ model Booking {
   scheduledAt      DateTime?
   isRental         Boolean       @default(false)
   rentalTripType   RentalTripType @default(ONE_WAY)
+  rentalPackageHours Int         @default(2)
+  rentalIncludedKm Int            @default(20)
+  rentalOriginalDistanceMeters Decimal? @db.Decimal(12, 2)
+  rentalOriginalPickupLatitude Decimal? @db.Decimal(9, 6)
+  rentalOriginalPickupLongitude Decimal? @db.Decimal(9, 6)
+  rentalOriginalDestinationLatitude Decimal? @db.Decimal(9, 6)
+  rentalOriginalDestinationLongitude Decimal? @db.Decimal(9, 6)
   rentalRatePerKm  Decimal?      @db.Decimal(6, 2)
   rentalWaitingRatePerMinute Decimal? @db.Decimal(6, 2)
   rentalActualDistanceMeters Decimal? @db.Decimal(12, 2)

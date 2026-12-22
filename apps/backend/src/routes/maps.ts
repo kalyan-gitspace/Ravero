@@ -36,6 +36,7 @@ const reverseQuerySchema = z.object({
 const routeSchema = z.object({
   origin: coordinateSchema,
   destination: coordinateSchema,
+  stops: z.array(coordinateSchema).default([]),
   profile: profileSchema.optional(),
   alternatives: z.boolean().default(true),
 }).strict();
@@ -132,6 +133,7 @@ export function createMapsRouter(
       body.destination,
       profile,
       body.alternatives,
+      body.stops,
     );
     const auth = request.customerAuth;
     if (!auth) throw new AppError(401, 'AUTHENTICATION_REQUIRED', 'Authentication is required.');
@@ -146,6 +148,7 @@ export function createMapsRouter(
                   customerId: auth.userId,
                   origin: body.origin,
                   destination: body.destination,
+                  waypoints: body.stops,
                   distanceMeters: route.distanceMeters,
                   durationSeconds: route.durationSeconds,
                   profile: route.profile,

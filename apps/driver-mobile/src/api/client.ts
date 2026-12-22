@@ -33,17 +33,30 @@ class DriverApiClient {
     this.onSessionExpired = handler;
   }
 
-  async sendOtp(phone: string): Promise<{ message: string; expiresIn: number; developmentOtp?: string }> {
+  private normalizePhone(phone: string): string {
+    const compact = phone.trim().replace(/[\s()-]/g, '');
+    return compact.startsWith('+') ? compact : `+91${compact.replace(/^0+/, '')}`;
+  }
+
+  async sendOtp(phone: string): Promise<{ message: string; expiresIn: number; developmentOtp?: string; accountExists: boolean }> {
     return this.request('/api/v1/auth/driver/send-otp', {
       method: 'POST',
-      body: JSON.stringify({ phone }),
+      body: JSON.stringify({ phone: this.normalizePhone(phone) }),
     });
   }
 
-  async verifyOtp(phone: string, otp: string, fullName?: string): Promise<DriverAuthResponse> {
+  async verifyOtp(
+    phone: string,
+    otp: string,
+    registration?: { firstName: string; surname: string },
+  ): Promise<DriverAuthResponse> {
     const session = await this.request<DriverAuthResponse>('/api/v1/auth/driver/verify-otp', {
       method: 'POST',
-      body: JSON.stringify({ phone, otp, ...(fullName ? { fullName } : {}) }),
+      body: JSON.stringify({
+        phone: this.normalizePhone(phone),
+        otp,
+        ...(registration ? registration : {}),
+      }),
     });
     await this.saveSession(session);
     return session;

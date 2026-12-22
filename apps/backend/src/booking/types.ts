@@ -13,7 +13,12 @@ export interface CreateBookingInput {
   stops: BookingLocationInput[];
   fareRouteToken: string;
   rental?: boolean;
-  rentalTripType?: 'ONE_WAY' | 'ROUND_TRIP';
+  rentalPackageHours?: number;
+  rentalOriginalDistanceMeters?: number;
+  rentalOriginalPickupLatitude?: number;
+  rentalOriginalPickupLongitude?: number;
+  rentalOriginalDestinationLatitude?: number;
+  rentalOriginalDestinationLongitude?: number;
   scheduledAt?: Date;
   titaniumPoints?: number;
   paymentMode?: 'CASH';
@@ -45,7 +50,18 @@ export interface FareEstimate {
   titaniumPointsRedeemed?: number;
   titaniumDiscountAmount?: number;
   rental?: boolean;
-  rentalTripType?: 'ONE_WAY' | 'ROUND_TRIP';
+  rentalPackageHours?: number;
+  rentalIncludedKm?: number;
+  rentalOriginalDistanceMeters?: number;
+  rentalOriginalPickupLatitude?: number;
+  rentalOriginalPickupLongitude?: number;
+  rentalOriginalDestinationLatitude?: number;
+  rentalOriginalDestinationLongitude?: number;
+  rentalPackageFare?: number;
+  extraDistanceKm?: number;
+  extraDistanceAmount?: number;
+  extraTimeMinutes?: number;
+  extraTimeAmount?: number;
   rentalRatePerKm?: number;
   waitingRatePerMinute?: number;
 }
@@ -64,7 +80,8 @@ export interface BookingRecord {
   titaniumPointsRedeemed: number;
   titaniumDiscountAmount: number;
   rental: boolean;
-  rentalTripType: 'ONE_WAY' | 'ROUND_TRIP';
+  rentalPackageHours: number;
+  rentalIncludedKm: number;
   waitingSessions: RentalWaitingSessionRecord[];
   createdAt: Date;
   updatedAt: Date;

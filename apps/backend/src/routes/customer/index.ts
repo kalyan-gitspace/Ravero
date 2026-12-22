@@ -30,7 +30,10 @@ export function createCustomerRouter(authService: CustomerAuthService): Router {
     }
     const profile = await prisma.customerProfile.upsert({
       where: { userId: auth.userId },
-      create: { userId: auth.userId },
+      create: {
+        userId: auth.userId,
+        phone: (await prisma.user.findUnique({ where: { id: auth.userId }, select: { phone: true } }))?.phone ?? '',
+      },
       update: {},
       select: { referralCode: true },
     });
