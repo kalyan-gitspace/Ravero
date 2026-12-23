@@ -8,6 +8,7 @@ import { PrismaDriverRepository } from '../../driver/prismaRepository.js';
 import { requireDriver } from '../../middleware/requireDriver.js';
 import { createRateLimit } from '../../middleware/rateLimit.js';
 import { validateBody } from '../../middleware/validateRequest.js';
+import { createDriverVerificationRouter } from './verification.js';
 
 const coordinatesSchema = z.object({
   latitude: z.number().finite().min(-90).max(90),
@@ -92,6 +93,7 @@ export function createDriverRouter(
 ): Router {
   const router = createRouter();
   router.use(requireDriver(authService));
+  router.use('/verification', createDriverVerificationRouter());
 
   router.get('/profile', async (request, response) => {
     const profile = await driverService.getProfile(requireDriverId(request));

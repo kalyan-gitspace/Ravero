@@ -5,6 +5,10 @@ const optionalSecretSchema = z.preprocess(
   (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
   z.string().min(32).optional(),
 );
+const optionalDocumentEncryptionKeySchema = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().regex(/^[\da-fA-F]{64}$/).optional(),
+);
 
 const environmentSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -13,6 +17,7 @@ const environmentSchema = z.object({
   OTP_PROVIDER: z.enum(['development', 'sms']).optional(),
   ACCESS_TOKEN_SECRET: optionalSecretSchema,
   OTP_HASH_SECRET: optionalSecretSchema,
+  DOCUMENT_ENCRYPTION_KEY: optionalDocumentEncryptionKeySchema,
   DATABASE_URL: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.string().optional(),
@@ -39,12 +44,21 @@ if (!parsedEnvironment.success) {
 }
 
 const { DATABASE_URL, ...applicationEnvironment } = parsedEnvironment.data;
-const { ACCESS_TOKEN_SECRET, OTP_HASH_SECRET, OTP_PROVIDER, ...publicEnvironment } =
+const {
+  ACCESS_TOKEN_SECRET,
+  OTP_HASH_SECRET,
+  DOCUMENT_ENCRYPTION_KEY,
+  OTP_PROVIDER,
+  ...publicEnvironment
+} =
   applicationEnvironment;
 
 if (publicEnvironment.NODE_ENV === 'production') {
   if (!ACCESS_TOKEN_SECRET || !OTP_HASH_SECRET) {
     throw new Error('ACCESS_TOKEN_SECRET and OTP_HASH_SECRET are required in production.');
+  }
+  if (!DOCUMENT_ENCRYPTION_KEY) {
+    throw new Error('DOCUMENT_ENCRYPTION_KEY is required in production.');
   }
   if (OTP_PROVIDER === 'development') {
     throw new Error('The development OTP provider cannot be enabled in production.');
@@ -75,6 +89,7 @@ export const env = {
   ...publicEnvironment,
   ACCESS_TOKEN_SECRET: ACCESS_TOKEN_SECRET ?? randomBytes(32).toString('hex'),
   OTP_HASH_SECRET: OTP_HASH_SECRET ?? randomBytes(32).toString('hex'),
+  DOCUMENT_ENCRYPTION_KEY,
   OTP_PROVIDER: OTP_PROVIDER ?? (publicEnvironment.NODE_ENV === 'production' ? 'sms' : 'development'),
   DATABASE_URL,
   GOOGLE_PLACES_API_KEY: parsedEnvironment.data.GOOGLE_PLACES_API_KEY,

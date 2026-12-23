@@ -51,7 +51,7 @@ app.use((request, response, next) => {
   }
   next();
 });
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '3mb' }));
 app.use('/health', healthRouter);
 app.use('/api/v1/auth/customer', authRouter);
 app.use('/api/v1/auth/driver', driverAuthRouter);

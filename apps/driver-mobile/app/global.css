@@ -43,3 +43,14 @@ body {
   box-shadow: none;
   overflow: hidden;
 }
+
+#pilot-earnings-pill,
+#pilot-sheet-unit,
+#pilot-sheet-unit * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#pilot-status-sheet {
+  touch-action: none;
+}

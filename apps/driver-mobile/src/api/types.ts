@@ -45,6 +45,40 @@ export interface DriverProfile extends DriverProfileResponse {
   vehicle: DriverVehicle | null;
 }
 
+export type VerificationFileField =
+  | 'selfie'
+  | 'aadhaar_front'
+  | 'aadhaar_back'
+  | 'licence_front'
+  | 'licence_back'
+  | 'rc_front'
+  | 'rc_back'
+  | 'vehicle_front'
+  | 'vehicle_back';
+
+export type VerificationSection =
+  | 'selfie'
+  | 'aadhaar'
+  | 'driving_licence'
+  | 'vehicle_rc'
+  | 'vehicle_photos';
+
+export interface DriverVerificationApplication {
+  id: string;
+  vehicleCategoryId: string;
+  serviceTypeCode: string;
+  fuelType: 'FUEL' | 'EV';
+  status: string;
+  selfieStatus: string;
+  aadhaarStatus: string;
+  licenceStatus: string;
+  vehicleRcStatus: string;
+  vehiclePhotosStatus: string;
+  submittedAt: string | null;
+  vehicleCategory: { name: string; slug: string };
+  files: { field: VerificationFileField; contentType: string; updatedAt: string }[];
+}
+
 export interface DriverRideRequest {
   id: string;
   isRental: boolean;

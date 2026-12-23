@@ -110,7 +110,7 @@ function mapProfile(profile: DriverProfileWithRelations): DriverProfileRecord {
   return {
     id: profile.id,
     userId: profile.userId,
-    phone: profile.user.phone ?? '',
+    phone: profile.phone || profile.user.phone || '',
     fullName: [firstName, lastName].filter(Boolean).join(' ').trim() || null,
     accountStatus: profile.user.status,
     isPhoneVerified: profile.user.isPhoneVerified,

@@ -39,6 +39,8 @@ import {
 } from '../src/driver/rideLifecycle';
 import { PilotHomeMap } from '../components/PilotHomeMap';
 import { PilotHomeSheet } from '../components/PilotHomeSheet';
+import { PilotMenuScreen } from '../components/PilotMenuScreen';
+import { PilotVerifyAccountScreen, pickProfilePhoto } from '../components/PilotVerifyAccountScreen';
 
 type AppSection = 'home' | 'earnings' | 'inbox' | 'menu' | 'profile';
 
@@ -55,7 +57,16 @@ const driverVehicleTypes = [
 ] as const;
 
 function messageFrom(error: unknown): string {
-  return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof (error as { message: unknown }).message === 'string'
+  ) {
+    return (error as { message: string }).message;
+  }
+  return 'Something went wrong. Please try again.';
 }
 
 function formatWaitingDuration(acceptedAt: string | null, now: number): string {
@@ -168,11 +179,13 @@ export default function IndexScreen() {
   const [pilotAccountExists, setPilotAccountExists] = useState(false);
   const [developmentOtp, setDevelopmentOtp] = useState<string | null>(null);
   const [profile, setProfile] = useState<DriverProfile | null>(null);
+  const [profilePhotoUri, setProfilePhotoUri] = useState<string | null>(null);
   const [requests, setRequests] = useState<DriverRideRequest[]>([]);
   const [rides, setRides] = useState<DriverRide[]>([]);
   const [earnings, setEarnings] = useState<DriverEarnings | null>(null);
   const [notifications, setNotifications] = useState<DriverNotification[]>([]);
   const [section, setSection] = useState<AppSection>('home');
+  const [menuScreen, setMenuScreen] = useState<'menu' | 'verify-account'>('menu');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
@@ -182,12 +195,19 @@ export default function IndexScreen() {
   const [rentalTollsAmount, setRentalTollsAmount] = useState('0');
   const [rentalParkingAmount, setRentalParkingAmount] = useState('0');
   const [tabPositions, setTabPositions] = useState<
-    Partial<Record<AppSection, { x: number; width: number }>>
+    Partial<Record<AppSection, { x: number; y: number; width: number; height: number }>>
+  >({});
+  const [tabIconPositions, setTabIconPositions] = useState<
+    Partial<Record<AppSection, { x: number; y: number; width: number; height: number }>>
   >({});
   const [movingX] = useState(() => new Animated.Value(0));
+  const [movingY] = useState(() => new Animated.Value(0));
+  const tabIndicatorInitialized = useRef(false);
+  const previousTabSection = useRef<AppSection>(section);
   const [recenterSignal, setRecenterSignal] = useState(0);
 
   const dashboardInFlight = useRef(false);
+  const profileEpoch = useRef(0);
   const locationUpdateInFlight = useRef(false);
   const actionInFlight = useRef(false);
   const locationPermissionRequested = useRef(false);
@@ -208,8 +228,10 @@ export default function IndexScreen() {
   const reloadDashboard = useCallback(async () => {
     if (dashboardInFlight.current) return;
     dashboardInFlight.current = true;
+    const epoch = profileEpoch.current;
     try {
       const nextProfile = await driverApi.getProfile();
+      if (epoch !== profileEpoch.current) return;
       setProfile(nextProfile);
       const [nextRides, nextEarnings, nextNotifications, nextRequests] = await Promise.all([
         driverApi.getRides(),
@@ -217,6 +239,7 @@ export default function IndexScreen() {
         driverApi.getNotifications(),
         nextProfile.isAvailable ? driverApi.getRequests() : Promise.resolve([]),
       ]);
+      if (epoch !== profileEpoch.current) return;
       setProfile(nextProfile);
       setRides(nextRides);
       setEarnings(nextEarnings);
@@ -234,7 +257,9 @@ export default function IndexScreen() {
       setError(null);
       setRestoreError(null);
     } catch (requestError) {
-      setError(messageFrom(requestError));
+      if (epoch === profileEpoch.current) {
+        setError(messageFrom(requestError));
+      }
     } finally {
       dashboardInFlight.current = false;
     }
@@ -267,14 +292,36 @@ export default function IndexScreen() {
 
   useEffect(() => {
     const position = tabPositions[section];
-    if (!position || section === 'profile') return;
-    Animated.timing(movingX, {
-      toValue: position.x + (position.width - 42) / 2,
-      duration: 360,
-      easing: Easing.bezier(0.22, 1, 0.36, 1),
-      useNativeDriver: true,
-    }).start();
-  }, [movingX, section, tabPositions]);
+    const iconPosition = tabIconPositions[section];
+    if (!position || !iconPosition || section === 'profile') return;
+    const targetX = position.x + (position.width - 42) / 2;
+    const targetY = position.y + iconPosition.y + (iconPosition.height - 34) / 2;
+
+    if (!tabIndicatorInitialized.current || previousTabSection.current === section) {
+      tabIndicatorInitialized.current = true;
+      previousTabSection.current = section;
+      movingX.setValue(targetX);
+      movingY.setValue(targetY);
+      return;
+    }
+
+    previousTabSection.current = section;
+    const useNativeDriver = Platform.OS !== 'web';
+    Animated.parallel([
+      Animated.timing(movingX, {
+        toValue: targetX,
+        duration: 360,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+        useNativeDriver,
+      }),
+      Animated.timing(movingY, {
+        toValue: targetY,
+        duration: 360,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+        useNativeDriver,
+      }),
+    ]).start();
+  }, [movingX, movingY, section, tabIconPositions, tabPositions]);
 
 
   useEffect(() => {
@@ -310,9 +357,27 @@ export default function IndexScreen() {
   }, [authenticated]);
 
   useEffect(() => {
+    if (!authenticated || !profile?.userId) return undefined;
+    let active = true;
+    void driverApi.getProfilePhoto()
+      .then((photo) => {
+        if (active) {
+          setProfilePhotoUri(photo ? `data:${photo.contentType};base64,${photo.base64}` : null);
+        }
+      })
+      .catch((photoError: unknown) => {
+        if (active) setError(messageFrom(photoError));
+      });
+    return () => {
+      active = false;
+    };
+  }, [authenticated, profile?.userId]);
+
+  useEffect(() => {
     driverApi.setSessionExpiredHandler(() => {
       setAuthenticated(false);
       setProfile(null);
+      setProfilePhotoUri(null);
       setError('Your session expired. Sign in again to continue.');
     });
     void Promise.resolve().then(restore);
@@ -465,6 +530,7 @@ export default function IndexScreen() {
       } finally {
         setAuthenticated(false);
         setProfile(null);
+        setProfilePhotoUri(null);
         setRequests([]);
         setRides([]);
         setEarnings(null);
@@ -473,6 +539,15 @@ export default function IndexScreen() {
         setOtp('');
         setNotice('You have signed out.');
       }
+    });
+  };
+
+  const selectProfilePhoto = async () => {
+    await runAction('profile-photo', async () => {
+      const photo = await pickProfilePhoto();
+      if (!photo) return;
+      await driverApi.uploadProfilePhoto(photo.contentType, photo.base64);
+      setProfilePhotoUri(`data:${photo.contentType};base64,${photo.base64}`);
     });
   };
 
@@ -543,11 +618,10 @@ export default function IndexScreen() {
   };
 
   const toggleAvailability = async () => {
-    if (!profile) return;
-    const previous = profile;
-    const nextIsAvailable = !profile.isAvailable;
-    setProfile({ ...profile, isAvailable: nextIsAvailable });
-    const succeeded = await runAction('availability', async () => {
+    await runAction('availability', async () => {
+      if (!profile) {
+        throw new Error('Driver profile is still loading. Please try again.');
+      }
       if (!profile.isAvailable) {
         const permission = await Location.requestForegroundPermissionsAsync();
         if (permission.status !== 'granted') {
@@ -560,17 +634,18 @@ export default function IndexScreen() {
           latitude: location.coords.latitude,
           longitude: location.coords.longitude,
         });
+        profileEpoch.current += 1;
         setProfile(updatedProfile);
         setNotice('You are online. Keep the app open to receive requests and send location updates.');
       } else {
         const updatedProfile = await driverApi.setAvailability(false);
+        profileEpoch.current += 1;
         setProfile(updatedProfile);
         setRequests([]);
         setNotice('You are offline.');
       }
       await reloadDashboard();
     });
-    if (!succeeded) setProfile(previous);
   };
 
   const acceptRequest = async (request: DriverRideRequest) => {
@@ -654,13 +729,6 @@ export default function IndexScreen() {
   const activeWaitingSession = activeRide?.waitingSessions.find(
     (session) => session.status === 'ACCEPTED',
   );
-  const isVerified =
-    profile?.accountStatus === 'ACTIVE' &&
-    profile.isPhoneVerified &&
-    profile?.verificationStatus === 'APPROVED' &&
-    profile.documents.some((document) => document.type === 'DRIVING_LICENCE' && document.status === 'APPROVED') &&
-    profile.vehicle?.status === 'ACTIVE' &&
-    profile.vehicle.documents.some((document) => document.type === 'RC' && document.status === 'APPROVED');
 
   if (booting) {
     return (
@@ -831,10 +899,10 @@ export default function IndexScreen() {
           <PilotHomeMap recenterSignal={recenterSignal} />
           <PilotHomeSheet
             isAvailable={Boolean(profile?.isAvailable)}
-            isVerified={isVerified}
             working={working === 'availability'}
             earningsLoading={!earnings}
             todayEarnings={earnings?.todayEarnings ?? 0}
+            dutyError={error}
             onToggleDuty={() => void toggleAvailability()}
             onRecenter={() => setRecenterSignal((value) => value + 1)}
           />
@@ -882,17 +950,34 @@ export default function IndexScreen() {
           </>
         ) : null}
 
-        {section === 'menu' ? (
-          <>
-            <Text style={styles.screenTitle}>Menu</Text>
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Pilot account</Text>
-              <Text style={styles.smallMuted}>Phone · {profile?.phone}</Text>
-              <Text style={styles.smallMuted}>Name · {profile?.fullName ?? 'Not set'}</Text>
-              <Text style={styles.smallMuted}>Verification · {profile?.verificationStatus ?? 'PENDING'}</Text>
-              <Button title="Sign out" secondary onPress={() => void signOut()} />
-            </View>
-          </>
+        {section === 'menu' && menuScreen === 'menu' ? (
+          <PilotMenuScreen
+            profile={profile}
+            photoUri={profilePhotoUri}
+            signingOut={working === 'logout'}
+            onSelectPhoto={() => void selectProfilePhoto()}
+            onVerifyAccount={() => {
+              setMenuScreen('verify-account');
+              setNotice(null);
+            }}
+            onEditProfile={() => {
+              setSection('profile');
+              setNotice(null);
+            }}
+            onVehicles={() => setNotice('Vehicle management is coming soon.')}
+            onSettings={() => setNotice('Settings are coming soon.')}
+            onSignOut={() => void signOut()}
+          />
+        ) : null}
+
+        {section === 'menu' && menuScreen === 'verify-account' ? (
+          <PilotVerifyAccountScreen
+            onBack={() => setMenuScreen('menu')}
+            onCompleted={() => {
+              setMenuScreen('menu');
+              void reloadDashboard();
+            }}
+          />
         ) : null}
 
         {section === 'profile' ? (
@@ -914,7 +999,7 @@ export default function IndexScreen() {
                 status={profile?.vehicle?.documents.find((document) => document.type === 'RC')?.status ?? 'NOT_SUBMITTED'}
               />
               <Text style={styles.smallMuted}>
-                Verification is manual. This pilot records document metadata only; it does not upload document images.
+                Verification is manual. Submitting documents does not approve your account.
               </Text>
             </View>
 
@@ -1002,10 +1087,14 @@ export default function IndexScreen() {
             style={styles.tabBlur}
           />
           <View style={styles.tabs}>
-            {tabPositions[section] ? (
+            {tabPositions[section] && tabIconPositions[section] ? (
               <Animated.View
+                nativeID="pilot-tab-indicator"
                 pointerEvents="none"
-                style={[styles.movingIndicator, { transform: [{ translateX: movingX }] }]}
+                style={[
+                  styles.movingIndicator,
+                  { transform: [{ translateX: movingX }, { translateY: movingY }] },
+                ]}
               />
             ) : null}
             <Tab
@@ -1015,6 +1104,8 @@ export default function IndexScreen() {
               selected={section === 'home'}
               tabPositions={tabPositions}
               setTabPositions={setTabPositions}
+              tabIconPositions={tabIconPositions}
+              setTabIconPositions={setTabIconPositions}
               onPress={() => setSection('home')}
             />
             <Tab
@@ -1024,6 +1115,8 @@ export default function IndexScreen() {
               selected={section === 'earnings'}
               tabPositions={tabPositions}
               setTabPositions={setTabPositions}
+              tabIconPositions={tabIconPositions}
+              setTabIconPositions={setTabIconPositions}
               onPress={() => setSection('earnings')}
             />
             <Tab
@@ -1033,6 +1126,8 @@ export default function IndexScreen() {
               selected={section === 'inbox'}
               tabPositions={tabPositions}
               setTabPositions={setTabPositions}
+              tabIconPositions={tabIconPositions}
+              setTabIconPositions={setTabIconPositions}
               onPress={() => setSection('inbox')}
             />
             <Tab
@@ -1042,7 +1137,12 @@ export default function IndexScreen() {
               selected={section === 'menu'}
               tabPositions={tabPositions}
               setTabPositions={setTabPositions}
-              onPress={() => setSection('menu')}
+              tabIconPositions={tabIconPositions}
+              setTabIconPositions={setTabIconPositions}
+              onPress={() => {
+                setMenuScreen('menu');
+                setSection('menu');
+              }}
             />
           </View>
         </View>
@@ -1224,15 +1324,25 @@ function Tab({
   selected,
   tabPositions,
   setTabPositions,
+  tabIconPositions,
+  setTabIconPositions,
   onPress,
 }: {
   title: string;
   icon: LucideIcon;
   section: AppSection;
   selected: boolean;
-  tabPositions: Partial<Record<AppSection, { x: number; width: number }>>;
+  tabPositions: Partial<Record<AppSection, { x: number; y: number; width: number; height: number }>>;
   setTabPositions: Dispatch<
-    SetStateAction<Partial<Record<AppSection, { x: number; width: number }>>>
+    SetStateAction<
+      Partial<Record<AppSection, { x: number; y: number; width: number; height: number }>>
+    >
+  >;
+  tabIconPositions: Partial<Record<AppSection, { x: number; y: number; width: number; height: number }>>;
+  setTabIconPositions: Dispatch<
+    SetStateAction<
+      Partial<Record<AppSection, { x: number; y: number; width: number; height: number }>>
+    >
   >;
   onPress: () => void;
 }) {
@@ -1240,16 +1350,40 @@ function Tab({
     <Pressable
       accessibilityRole="tab"
       accessibilityState={{ selected }}
+      nativeID={`pilot-tab-${section}`}
       onPress={onPress}
       onLayout={(event) => {
-        const { x, width } = event.nativeEvent.layout;
+        const { x, y, width, height } = event.nativeEvent.layout;
         const previous = tabPositions[section];
-        if (previous?.x === x && previous.width === width) return;
-        setTabPositions((current) => ({ ...current, [section]: { x, width } }));
+        if (
+          previous?.x === x &&
+          previous.y === y &&
+          previous.width === width &&
+          previous.height === height
+        ) {
+          return;
+        }
+        setTabPositions((current) => ({ ...current, [section]: { x, y, width, height } }));
       }}
       style={styles.tab}
     >
-      <View style={[styles.tabIcon, selected && styles.selectedTabIcon]}>
+      <View
+        nativeID={`pilot-tab-icon-${section}`}
+        onLayout={(event) => {
+          const { x, y, width, height } = event.nativeEvent.layout;
+          const previous = tabIconPositions[section];
+          if (
+            previous?.x === x &&
+            previous.y === y &&
+            previous.width === width &&
+            previous.height === height
+          ) {
+            return;
+          }
+          setTabIconPositions((current) => ({ ...current, [section]: { x, y, width, height } }));
+        }}
+        style={[styles.tabIcon, selected && styles.selectedTabIcon]}
+      >
         <IconComponent
           color={selected ? '#FFFFFF' : '#666666'}
           size={20}
@@ -1529,7 +1663,7 @@ const styles = StyleSheet.create({
   },
   movingIndicator: {
     position: 'absolute',
-    top: 11,
+    top: 0,
     left: 0,
     width: 42,
     height: 34,

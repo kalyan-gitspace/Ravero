@@ -14,7 +14,8 @@
     "db:validate": "prisma validate",
     "db:migrate:dev": "prisma migrate dev --name init",
     "db:migrate:deploy": "prisma migrate deploy",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:seed": "tsx prisma/seed.ts",
+    "db:configure-pilot-test": "tsx scripts/configurePilotTestAccount.ts"
   },
   "dependencies": {
     "@ravero/shared": "workspace:*",

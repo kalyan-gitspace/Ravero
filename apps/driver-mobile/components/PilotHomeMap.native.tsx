@@ -88,28 +88,28 @@ export function PilotHomeMap({
     }
   }, [recenterSignal]);
 
-  useEffect(() => {
-    if (recenterSignal === 0 || !latestLocation.current) return;
-    mapRef.current?.animateToRegion({
-      latitude: latestLocation.current.latitude,
-      longitude: latestLocation.current.longitude,
-      latitudeDelta: 0.01,
-      longitudeDelta: 0.01,
-    }, 500);
-  }, [recenterSignal]);
-
   return (
     <View style={styles.mapCard}>
       <MapView
         ref={mapRef}
         provider={PROVIDER_GOOGLE}
         initialRegion={region}
-        showsUserLocation={hasLocation}
+        showsUserLocation={false}
         showsMyLocationButton={false}
+        showsCompass={false}
+        toolbarEnabled={false}
         style={styles.map}
       >
         {hasLocation ? (
-          <Marker coordinate={{ latitude: region.latitude, longitude: region.longitude }} title="Your location" />
+          <Marker
+            coordinate={{ latitude: region.latitude, longitude: region.longitude }}
+            title="Your live location"
+            tracksViewChanges={false}
+          >
+            <View style={styles.liveLocationHalo}>
+              <View style={styles.liveLocationDot} />
+            </View>
+          </Marker>
         ) : null}
       </MapView>
       {loading ? (
@@ -138,6 +138,22 @@ export function PilotHomeMap({
 const styles = StyleSheet.create({
   mapCard: { width: '100%', height: '100%', overflow: 'hidden', backgroundColor: '#E5E7E2' },
   map: { width: '100%', height: '100%' },
+  liveLocationHalo: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(66,133,244,0.22)',
+  },
+  liveLocationDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#4285F4',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
   overlay: {
     ...StyleSheet.absoluteFill,
     alignItems: 'center',

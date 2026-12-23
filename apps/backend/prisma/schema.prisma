@@ -195,6 +195,8 @@ model DriverProfile {
   user               User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
   vehicles           Vehicle[]
   documents          DriverDocument[]
+  profilePhoto       DriverProfilePhoto?
+  verificationApplications DriverVerificationApplication[]
   benefitRedemptions DriverBenefitRedemption[]
 
   @@index([isAvailable, locationUpdatedAt])
@@ -250,6 +252,7 @@ model VehicleCategory {
 
   vehicles     Vehicle[]
   serviceTypes ServiceType[]
+  verificationApplications DriverVerificationApplication[]
 
   @@map("vehicle_categories")
 }
@@ -310,6 +313,58 @@ model DriverDocument {
 
   @@index([driverProfileId])
   @@map("driver_documents")
+}
+
+model DriverProfilePhoto {
+  id              String   @id @default(uuid()) @db.Uuid
+  driverProfileId String   @unique @db.Uuid
+  contentType     String   @db.VarChar(64)
+  data            Bytes
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  driverProfile DriverProfile @relation(fields: [driverProfileId], references: [id], onDelete: Cascade)
+
+  @@map("driver_profile_photos")
+}
+
+model DriverVerificationApplication {
+  id                String   @id @default(uuid()) @db.Uuid
+  driverProfileId   String   @db.Uuid
+  vehicleCategoryId String   @db.Uuid
+  serviceTypeCode   String   @db.VarChar(32)
+  fuelType          String   @db.VarChar(16)
+  status            String   @default("DRAFT") @db.VarChar(32)
+  selfieStatus      String   @default("NOT_SUBMITTED") @db.VarChar(32)
+  aadhaarStatus     String   @default("NOT_SUBMITTED") @db.VarChar(32)
+  licenceStatus     String   @default("NOT_SUBMITTED") @db.VarChar(32)
+  vehicleRcStatus   String   @default("NOT_SUBMITTED") @db.VarChar(32)
+  vehiclePhotosStatus String @default("NOT_SUBMITTED") @db.VarChar(32)
+  submittedAt       DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  driverProfile DriverProfile                @relation(fields: [driverProfileId], references: [id], onDelete: Cascade)
+  vehicleCategory VehicleCategory            @relation(fields: [vehicleCategoryId], references: [id])
+  files         DriverVerificationFile[]
+
+  @@index([driverProfileId, createdAt])
+  @@map("driver_verification_applications")
+}
+
+model DriverVerificationFile {
+  id            String   @id @default(uuid()) @db.Uuid
+  applicationId String   @db.Uuid
+  field         String   @db.VarChar(32)
+  contentType   String   @db.VarChar(64)
+  data          Bytes
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  application DriverVerificationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@unique([applicationId, field])
+  @@map("driver_verification_files")
 }
 
 model VehicleDocument {

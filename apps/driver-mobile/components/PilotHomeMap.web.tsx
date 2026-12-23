@@ -1,15 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
+const GOOGLE_MAPS_WEB_MAP_ID =
+  process.env.EXPO_PUBLIC_GOOGLE_MAPS_WEB_MAP_ID?.trim() || 'DEMO_MAP_ID';
+
 interface GoogleMapInstance {
   panTo: (position: { lat: number; lng: number }) => void;
   setCenter: (position: { lat: number; lng: number }) => void;
 }
 
+interface LiveLocationMarker {
+  setMap?: (map: GoogleMapInstance | null) => void;
+  setPosition?: (position: { lat: number; lng: number }) => void;
+  position?: { lat: number; lng: number };
+  map?: GoogleMapInstance | null;
+}
+
 export function PilotHomeMap({ recenterSignal = 0 }: { recenterSignal?: number }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<GoogleMapInstance | null>(null);
-  const markerRef = useRef<{ setMap: (map: GoogleMapInstance | null) => void } | null>(null);
+  const markerRef = useRef<LiveLocationMarker | null>(null);
+  const watchIdRef = useRef<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
@@ -36,28 +47,93 @@ export function PilotHomeMap({ recenterSignal = 0 }: { recenterSignal?: number }
     const scriptId = 'ravero-pilot-google-maps';
     const callbackName = '__raveroPilotMapsReady';
 
+    const createLiveMarker = (
+      markerLibrary: {
+        AdvancedMarkerElement?: new (options: Record<string, unknown>) => LiveLocationMarker;
+        Marker?: new (options: Record<string, unknown>) => LiveLocationMarker;
+      },
+      map: GoogleMapInstance,
+      position: { lat: number; lng: number },
+    ) => {
+      if (markerRef.current) {
+        if (markerRef.current.setPosition) {
+          markerRef.current.setPosition(position);
+          return;
+        }
+        if ('position' in markerRef.current && markerRef.current.map === map) {
+          markerRef.current.position = position;
+          return;
+        }
+        if (markerRef.current.setMap) {
+          markerRef.current.setMap(null);
+        } else {
+          markerRef.current.map = null;
+        }
+      }
+      if (markerLibrary.AdvancedMarkerElement) {
+        const content = document.createElement('div');
+        content.style.width = '28px';
+        content.style.height = '28px';
+        content.style.borderRadius = '50%';
+        content.style.background = 'rgba(66,133,244,0.22)';
+        content.style.display = 'flex';
+        content.style.alignItems = 'center';
+        content.style.justifyContent = 'center';
+        content.innerHTML =
+          '<div style="width:12px;height:12px;border-radius:50%;background:#4285F4;border:2px solid #fff"></div>';
+        markerRef.current = new markerLibrary.AdvancedMarkerElement({
+          map,
+          position,
+          title: 'Your live location',
+          content,
+        });
+      } else if (markerLibrary.Marker) {
+        const icon = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28"><circle cx="14" cy="14" r="14" fill="#4285F4" fill-opacity=".22"/><circle cx="14" cy="14" r="6" fill="#4285F4" stroke="#fff" stroke-width="2"/></svg>',
+        );
+        markerRef.current = new markerLibrary.Marker({
+          map,
+          position,
+          title: 'Your live location',
+          icon,
+        });
+      }
+    };
+
     const initialize = async () => {
       try {
         const googleWindow = window as typeof window & {
-          google?: { maps?: { importLibrary?: (name: string) => Promise<unknown> } };
+          google?: {
+            maps?: {
+              importLibrary?: (name: string) => Promise<unknown>;
+            };
+          };
         };
         const maps = googleWindow.google?.maps;
-        const importLibrary = maps?.importLibrary;
-        if (!maps || !importLibrary) throw new Error('Google Maps JavaScript API is unavailable.');
-        const mapsLibrary = await importLibrary.call(maps, 'maps') as {
-          Map: new (element: HTMLElement, options: Record<string, unknown>) => GoogleMapInstance;
-        };
-        const markerLibrary = await importLibrary.call(maps, 'marker') as {
-          Marker: new (options: Record<string, unknown>) => { setMap: (map: GoogleMapInstance | null) => void };
-        };
+        if (!maps?.importLibrary) throw new Error('Google Maps JavaScript API is unavailable.');
+
+        const [mapsLibrary, markerLibrary] = await Promise.all([
+          maps.importLibrary('maps') as Promise<{
+            Map: new (element: HTMLElement, options: Record<string, unknown>) => GoogleMapInstance;
+          }>,
+          maps.importLibrary('marker') as Promise<{
+            AdvancedMarkerElement?: new (options: Record<string, unknown>) => LiveLocationMarker;
+            Marker?: new (options: Record<string, unknown>) => LiveLocationMarker;
+          }>,
+        ]);
         if (!containerRef.current) throw new Error('Map container is unavailable.');
+
         const map = new mapsLibrary.Map(containerRef.current, {
           center: { lat: 17.385, lng: 78.4867 },
           zoom: 13,
+          mapId: GOOGLE_MAPS_WEB_MAP_ID,
+          cameraControl: false,
+          panControl: false,
           zoomControl: false,
           mapTypeControl: false,
           streetViewControl: false,
           fullscreenControl: false,
+          rotateControl: false,
         });
         mapRef.current = map;
 
@@ -67,13 +143,9 @@ export function PilotHomeMap({ recenterSignal = 0 }: { recenterSignal?: number }
             const center = { lat: position.coords.latitude, lng: position.coords.longitude };
             latestLocation.current = center;
             map.panTo(center);
-            markerRef.current?.setMap(null);
-            markerRef.current = new markerLibrary.Marker({
-              map,
-              position: center,
-              title: 'Your location',
-            });
+            createLiveMarker(markerLibrary, map, center);
             setLoading(false);
+            setMessage(null);
           },
           (error) => {
             if (!active) return;
@@ -84,33 +156,14 @@ export function PilotHomeMap({ recenterSignal = 0 }: { recenterSignal?: number }
           },
           { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 },
         );
-        navigator.geolocation.watchPosition(
+
+        if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = navigator.geolocation.watchPosition(
           (position) => {
             if (!active) return;
             const center = { lat: position.coords.latitude, lng: position.coords.longitude };
             latestLocation.current = center;
-            map.panTo(center);
-            markerRef.current?.setMap(null);
-            markerRef.current = new markerLibrary.Marker({
-              map,
-              position: center,
-              title: 'Your location',
-            });
-          },
-          () => undefined,
-          { enableHighAccuracy: true, maximumAge: 1000 },
-        );
-        navigator.geolocation.watchPosition(
-          (position) => {
-            if (!active) return;
-            const center = { lat: position.coords.latitude, lng: position.coords.longitude };
-            map.panTo(center);
-            markerRef.current?.setMap(null);
-            markerRef.current = new markerLibrary.Marker({
-              map,
-              position: center,
-              title: 'Your location',
-            });
+            createLiveMarker(markerLibrary, map, center);
           },
           () => undefined,
           { enableHighAccuracy: true, maximumAge: 1000 },
@@ -147,7 +200,15 @@ export function PilotHomeMap({ recenterSignal = 0 }: { recenterSignal?: number }
 
     return () => {
       active = false;
-      markerRef.current?.setMap(null);
+      if (markerRef.current?.setMap) {
+        markerRef.current.setMap(null);
+      } else if (markerRef.current) {
+        markerRef.current.map = null;
+      }
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
     };
   }, [retry]);
 
@@ -168,11 +229,14 @@ export function PilotHomeMap({ recenterSignal = 0 }: { recenterSignal?: number }
       ) : message ? (
         <View style={styles.overlay}>
           <Text style={styles.overlayText}>{message}</Text>
-          <Pressable accessibilityRole="button" onPress={() => {
-            setLoading(true);
-            setMessage(null);
-            setRetry((value) => value + 1);
-          }}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              setLoading(true);
+              setMessage(null);
+              setRetry((value) => value + 1);
+            }}
+          >
             <Text style={styles.retryText}>Try again</Text>
           </Pressable>
         </View>

@@ -11,6 +11,23 @@
       "expo-router",
       "expo-secure-store",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow RAVERO-PILOT to select verification photos.",
+          "cameraPermission": "Allow RAVERO-PILOT to capture a verification selfie.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/atwriter.ttf",
+            "./assets/fonts/digital-7.ttf"
+          ]
+        }
+      ],
+      [
         "expo-location",
         {
           "locationWhenInUsePermission": "Allow RAVERO-PILOT to use your location while you are on duty."

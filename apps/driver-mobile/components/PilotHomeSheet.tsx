@@ -1,36 +1,73 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Animated,
   PanResponder,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { Navigation } from 'lucide-react-native';
+import { SlidersHorizontal } from 'lucide-react-native';
+
+// ============================================================================
+// ADJUSTABLE PILOT HOME OVERLAY CONSTANTS
+// Modify values here to tune pill typography, floating button layout, and sheet.
+// ============================================================================
+
+// 1) Earnings pill dimensions & position
+const earningsPillWidth: number | 'auto' = 'auto'; // Compact content-driven width or numeric px width
+const earningsPillBorderRadius = 18;               // Pill corner radius
+const earningsPillPaddingHorizontal = 15;          // Left/right inner padding of the pill
+const earningsPillPaddingVertical = 7;             // Top/bottom inner padding of the pill
+const earningsPillTopOffset = 12;                  // Distance from top of map stage (below RAVERO header)
+
+// 2) Earnings Digital-7 digits & ₹ symbol styling
+const earningsDigitFontSize = 24;                  // Font size of Digital-7 numeric amount (0.00)
+const earningsDigitLineHeight = 28;                // Line height of Digital-7 digits for vertical centering
+const earningsDigitLetterSpacing = 0.8;            // Horizontal spacing between Digital-7 digits
+const earningsDigitThickness = 0.6;                // Perceived boldness/thickness via subtle white text-shadow (0 = thin, 0.4-0.9 = thicker)
+const earningsRupeeFontSize = 19;                  // Font size of the ₹ symbol
+const earningsRupeeVerticalOffset = 0;             // Vertical fine-tuning of ₹ relative to digits (negative = up, positive = down)
+const earningsRupeeDigitGap = 6;                   // Horizontal gap between ₹ and the digits
+
+// 3) Floating Filter, ON/OFF, and GPS buttons (shared horizontal row)
+const filterButtonSize = 54;                       // Diameter of circular Filter button
+const filterButtonHorizontalOffset = 6;            // Horizontal inset of Filter button from left edge of sheet unit
+const dutyButtonSize = 64;                         // Diameter of circular ON/OFF duty button
+const dutyButtonHorizontalOffset = 0;              // Horizontal offset from exact screen center (0 = centered)
+const gpsButtonSize = 54;                          // Diameter of circular GPS recenter button
+const gpsButtonHorizontalOffset = 6;               // Horizontal inset of GPS button from right edge of sheet unit
+const floatingControlsRowVerticalOffset = 0;       // Vertical fine-tuning of the entire controls row (negative = up, positive = down)
+const floatingControlsRowBottomGap = 14;           // Vertical gap between the controls row and top edge of the swipeable card
+
+// 4) Swipeable duty status bottom sheet
+const sheetBottomOffset = 104;                     // Distance from bottom of stage to clear the fixed bottom navbar
+const sheetCollapsedPosition = 178;                // Collapsed sheet height
+const sheetExpandedPosition = 310;                 // Expanded sheet height
 
 interface PilotHomeSheetProps {
   isAvailable: boolean;
-  isVerified: boolean;
   working: boolean;
   earningsLoading: boolean;
   todayEarnings: number;
+  dutyError?: string | null;
   onToggleDuty: () => void;
   onRecenter: () => void;
 }
 
 export function PilotHomeSheet({
   isAvailable,
-  isVerified,
   working,
   earningsLoading,
   todayEarnings,
+  dutyError,
   onToggleDuty,
   onRecenter,
 }: PilotHomeSheetProps) {
   const [expanded, setExpanded] = useState(false);
-  const height = useRef(new Animated.Value(178)).current;
-  const pulse = useRef(new Animated.Value(0.35)).current;
+  const [height] = useState(() => new Animated.Value(sheetCollapsedPosition));
+  const [pulse] = useState(() => new Animated.Value(0.35));
 
   useEffect(() => {
     if (!isAvailable) {
@@ -38,179 +75,377 @@ export function PilotHomeSheet({
       pulse.setValue(0.35);
       return;
     }
+    const useNativeDriver = Platform.OS !== 'web';
     const animation = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 750, useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0.35, duration: 750, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 1, duration: 750, useNativeDriver }),
+        Animated.timing(pulse, { toValue: 0.35, duration: 750, useNativeDriver }),
       ]),
     );
     animation.start();
     return () => animation.stop();
   }, [isAvailable, pulse]);
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dy) > 6,
-      onPanResponderMove: (_, gesture) => {
-        const base = expanded ? 310 : 178;
-        height.setValue(Math.max(178, Math.min(310, base - gesture.dy)));
-      },
-      onPanResponderRelease: (_, gesture) => {
-        const nextExpanded =
-          gesture.dy < -35
-            ? true
-            : gesture.dy > 35
-              ? false
-              : expanded;
-        setExpanded(nextExpanded);
-        Animated.spring(height, {
-          toValue: nextExpanded ? 310 : 178,
-          damping: 18,
-          stiffness: 220,
-          useNativeDriver: false,
-        }).start();
-      },
-    }),
-  ).current;
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, gesture) =>
+          Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        onMoveShouldSetPanResponderCapture: (_, gesture) =>
+          Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        onPanResponderMove: (_, gesture) => {
+          const base = expanded ? sheetExpandedPosition : sheetCollapsedPosition;
+          height.setValue(
+            Math.max(sheetCollapsedPosition, Math.min(sheetExpandedPosition, base - gesture.dy)),
+          );
+        },
+        onPanResponderRelease: (_, gesture) => {
+          const nextExpanded =
+            gesture.dy < -35
+              ? true
+              : gesture.dy > 35
+                ? false
+                : expanded;
+          setExpanded(nextExpanded);
+          Animated.spring(height, {
+            toValue: nextExpanded ? sheetExpandedPosition : sheetCollapsedPosition,
+            damping: 18,
+            stiffness: 220,
+            useNativeDriver: false,
+          }).start();
+        },
+      }),
+    [expanded, height],
+  );
 
   return (
     <View style={styles.foreground} pointerEvents="box-none">
-      <View style={styles.earningsPill}>
-        <Text style={styles.rupeeSymbol}>₹</Text>
-        <Text style={styles.earningsAmount}>
-          {earningsLoading ? '--.--' : todayEarnings.toFixed(2)}
-        </Text>
+      <View
+        pointerEvents="box-none"
+        style={[styles.earningsPillRow, { top: earningsPillTopOffset }]}
+      >
+        <View
+          nativeID="pilot-earnings-pill"
+          style={[
+            styles.earningsPill,
+            {
+              width: earningsPillWidth,
+              borderRadius: earningsPillBorderRadius,
+              paddingHorizontal: earningsPillPaddingHorizontal,
+              paddingVertical: earningsPillPaddingVertical,
+              gap: earningsRupeeDigitGap,
+            },
+          ]}
+        >
+          <Text
+            nativeID="pilot-earnings-rupee"
+            selectable={false}
+            style={[
+              styles.rupeeSymbol,
+              {
+                fontSize: earningsRupeeFontSize,
+                lineHeight: earningsDigitLineHeight,
+                transform: [{ translateY: earningsRupeeVerticalOffset }],
+              },
+            ]}
+          >
+            ₹
+          </Text>
+          <Text
+            nativeID="pilot-earnings-digits"
+            selectable={false}
+            style={[
+              styles.earningsAmount,
+              {
+                fontSize: earningsDigitFontSize,
+                lineHeight: earningsDigitLineHeight,
+                letterSpacing: earningsDigitLetterSpacing,
+                ...(earningsDigitThickness > 0
+                  ? {
+                    textShadowColor: '#FFFFFF',
+                    textShadowOffset: { width: earningsDigitThickness * 0.5, height: 0 },
+                    textShadowRadius: earningsDigitThickness,
+                  }
+                  : null),
+              },
+            ]}
+          >
+            {earningsLoading ? '--.--' : todayEarnings.toFixed(2)}
+          </Text>
+        </View>
       </View>
 
-      <Animated.View
+      <View
         {...panResponder.panHandlers}
-        style={[styles.sheet, { height }]}
+        nativeID="pilot-sheet-unit"
+        pointerEvents="box-none"
+        style={[styles.sheetUnit, { bottom: sheetBottomOffset }]}
       >
-        <Pressable
-          accessibilityLabel={expanded ? 'Collapse status card' : 'Expand status card'}
-          accessibilityRole="button"
-          onPress={() => {
-            const nextExpanded = !expanded;
-            setExpanded(nextExpanded);
-            Animated.spring(height, {
-              toValue: nextExpanded ? 310 : 178,
-              damping: 18,
-              stiffness: 220,
-              useNativeDriver: false,
-            }).start();
-          }}
-          style={styles.handleArea}
+        <View
+          nativeID="pilot-floating-controls-row"
+          pointerEvents="box-none"
+          style={[
+            styles.floatingControlsRow,
+            {
+              marginBottom: floatingControlsRowBottomGap,
+              transform: [{ translateY: floatingControlsRowVerticalOffset }],
+            },
+          ]}
         >
-          <View style={styles.handle} />
-        </Pressable>
+          <View pointerEvents="box-none" style={styles.leftControlSlot}>
+            <Pressable
+              accessibilityLabel="Filter rides"
+              accessibilityRole="button"
+              disabled
+              nativeID="pilot-filter-button"
+              style={[
+                styles.circleControlButton,
+                {
+                  marginLeft: filterButtonHorizontalOffset,
+                  width: filterButtonSize,
+                  height: filterButtonSize,
+                  borderRadius: filterButtonSize / 2,
+                },
+              ]}
+            >
+              <SlidersHorizontal color="#10120E" size={22} strokeWidth={2.2} />
+            </Pressable>
+          </View>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled: working || (!isAvailable && !isVerified) }}
-          disabled={working || (!isAvailable && !isVerified)}
-          onPress={onToggleDuty}
-          style={[styles.dutyButton, isAvailable ? styles.dutyOn : styles.dutyOff]}
-        >
-          <Text style={styles.dutyButtonText}>
-            {working ? 'Updating…' : isAvailable ? 'On Duty' : 'Off Duty'}
-          </Text>
-        </Pressable>
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.centerControlSlot,
+              dutyButtonHorizontalOffset !== 0
+                ? { transform: [{ translateX: dutyButtonHorizontalOffset }] }
+                : null,
+            ]}
+          >
+            <Pressable
+              accessibilityLabel={isAvailable ? 'Go off duty' : 'Go on duty'}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: working, busy: working }}
+              disabled={working}
+              nativeID="pilot-duty-button"
+              onPress={onToggleDuty}
+              style={[
+                styles.dutyButton,
+                isAvailable ? styles.dutyOn : styles.dutyOff,
+                {
+                  width: dutyButtonSize,
+                  height: dutyButtonSize,
+                  borderRadius: dutyButtonSize / 2,
+                },
+              ]}
+            >
+              <Text selectable={false} style={styles.dutyButtonText}>
+                {working ? '...' : isAvailable ? 'OFF' : 'ON'}
+              </Text>
+            </Pressable>
+          </View>
 
-        <Pressable
-          accessibilityLabel="Recenter map on current location"
-          accessibilityRole="button"
-          onPress={onRecenter}
-          style={styles.gpsButton}
-        >
-          <Navigation color="#4285F4" size={26} strokeWidth={2.4} />
-        </Pressable>
-
-        <View style={styles.status}>
-          <Text style={styles.statusTitle}>
-            {isAvailable ? "You're On Duty" : "You're Off Duty"}
-          </Text>
-          {isAvailable ? (
-            <View style={styles.searchingRow}>
-              <Animated.View style={[styles.searchingDot, { opacity: pulse }]} />
-              <Text style={styles.searchingText}>Searching for rides</Text>
-            </View>
-          ) : null}
+          <View pointerEvents="box-none" style={styles.rightControlSlot}>
+            <Pressable
+              accessibilityLabel="Recenter map on current location"
+              accessibilityRole="button"
+              nativeID="pilot-gps-button"
+              onPress={onRecenter}
+              style={[
+                styles.circleControlButton,
+                {
+                  marginRight: gpsButtonHorizontalOffset,
+                  width: gpsButtonSize,
+                  height: gpsButtonSize,
+                  borderRadius: gpsButtonSize / 2,
+                },
+              ]}
+            >
+              <View style={styles.locationHalo}>
+                <View style={styles.locationDot} />
+              </View>
+            </Pressable>
+          </View>
         </View>
-      </Animated.View>
+
+        <Animated.View nativeID="pilot-status-sheet" style={[styles.sheet, { height }]}>
+          <Pressable
+            accessibilityLabel={expanded ? 'Collapse status card' : 'Expand status card'}
+            accessibilityRole="button"
+            onPress={() => {
+              const nextExpanded = !expanded;
+              setExpanded(nextExpanded);
+              Animated.spring(height, {
+                toValue: nextExpanded ? sheetExpandedPosition : sheetCollapsedPosition,
+                damping: 18,
+                stiffness: 220,
+                useNativeDriver: false,
+              }).start();
+            }}
+            style={styles.handleArea}
+          >
+            <View style={styles.handle} />
+          </Pressable>
+
+          <View style={styles.status}>
+            <Text nativeID="pilot-status-title" selectable={false} style={styles.statusTitle}>
+              {isAvailable ? "You're on duty" : "You're off duty"}
+            </Text>
+            {isAvailable ? (
+              <View style={styles.searchingRow}>
+                <Animated.View style={[styles.searchingDot, { opacity: pulse }]} />
+                <Text selectable={false} style={styles.searchingText}>Searching for rides</Text>
+              </View>
+            ) : null}
+            {dutyError ? (
+              <Text accessibilityRole="alert" nativeID="pilot-duty-error" selectable={false} style={styles.dutyErrorText}>
+                {dutyError}
+              </Text>
+            ) : null}
+          </View>
+        </Animated.View>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   foreground: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     zIndex: 5,
   },
-  earningsPill: {
+  earningsPillRow: {
     position: 'absolute',
-    top: 12,
-    alignSelf: 'center',
     left: 0,
     right: 0,
-    width: 112,
-    height: 38,
-    marginHorizontal: 'auto',
-    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  earningsPill: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
-    borderRadius: 8,
     backgroundColor: '#000000',
   },
-  rupeeSymbol: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  rupeeSymbol: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
   earningsAmount: {
     color: '#FFFFFF',
-    fontSize: 20,
-    lineHeight: 24,
-    fontVariant: ['tabular-nums'],
+    fontFamily: 'Digital7',
   },
-  sheet: {
+  sheetUnit: {
     position: 'absolute',
     left: 12,
     right: 12,
-    bottom: 104,
+  },
+  floatingControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  leftControlSlot: {
+    flex: 1,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+  },
+  centerControlSlot: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rightControlSlot: {
+    flex: 1,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+  circleControlButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#C8CDD4',
+  },
+  dutyButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dutyOn: {
+    backgroundColor: '#166534',
+  },
+  dutyOff: {
+    backgroundColor: '#E53935',
+  },
+  dutyButtonText: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '900',
+  },
+  locationHalo: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(66,133,244,0.18)',
+  },
+  locationDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#4285F4',
+  },
+  sheet: {
+    width: '100%',
     borderRadius: 24,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: 'rgba(0,0,0,0.08)',
   },
-  handleArea: { height: 16, alignItems: 'center', justifyContent: 'center' },
-  handle: { width: 42, height: 4, borderRadius: 2, backgroundColor: '#D4D7D0' },
-  dutyButton: {
-    position: 'absolute',
-    left: 18,
-    top: 24,
-    width: 132,
-    height: 54,
+  handleArea: {
+    height: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 27,
   },
-  dutyOn: { backgroundColor: '#22A447' },
-  dutyOff: { backgroundColor: '#D84A3A' },
-  dutyButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
-  gpsButton: {
-    position: 'absolute',
-    right: 18,
-    top: 24,
-    width: 54,
-    height: 54,
+  handle: {
+    width: 42,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#D4D7D0',
+  },
+  status: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 27,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#C8CDD4',
+    paddingHorizontal: 18,
+    paddingBottom: 14,
   },
-  status: { position: 'absolute', left: 18, right: 18, top: 88 },
-  statusTitle: { color: '#10120E', fontSize: 18, fontWeight: '900' },
-  searchingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 5 },
-  searchingDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#22A447' },
-  searchingText: { color: '#687064', fontSize: 13, fontWeight: '700' },
+  statusTitle: {
+    color: '#10120E',
+    fontFamily: 'AtWriter',
+    fontSize: 20,
+  },
+  searchingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+  },
+  searchingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#22A447',
+  },
+  searchingText: {
+    color: '#687064',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  dutyErrorText: {
+    marginTop: 8,
+    color: '#C62828',
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 16,
+    textAlign: 'center',
+  },
 });

@@ -11,6 +11,9 @@ import type {
   DriverProfileResponse,
   DriverRide,
   DriverRideRequest,
+  DriverVerificationApplication,
+  VerificationFileField,
+  VerificationSection,
 } from './types';
 
 export class DriverApiError extends Error {
@@ -79,6 +82,74 @@ class DriverApiClient {
 
   async getProfile(): Promise<DriverProfile> {
     return (await this.request<{ profile: DriverProfile }>('/api/v1/driver/profile')).profile;
+  }
+
+  async getProfilePhoto(): Promise<{ contentType: string; base64: string } | null> {
+    return (
+      await this.request<{ photo: { contentType: string; base64: string } | null }>(
+        '/api/v1/driver/verification/profile-photo',
+      )
+    ).photo;
+  }
+
+  async uploadProfilePhoto(contentType: string, base64: string): Promise<void> {
+    await this.request('/api/v1/driver/verification/profile-photo', {
+      method: 'PUT',
+      body: JSON.stringify({ contentType, base64 }),
+    });
+  }
+
+  async getVerificationApplication(): Promise<DriverVerificationApplication | null> {
+    return (
+      await this.request<{ application: DriverVerificationApplication | null }>(
+        '/api/v1/driver/verification/application',
+      )
+    ).application;
+  }
+
+  async saveVerificationSelection(
+    vehicleCode: 'BIKE' | 'SCOOTY' | 'AUTO' | 'CAR',
+    fuelType: 'FUEL' | 'EV',
+  ): Promise<DriverVerificationApplication> {
+    return (
+      await this.request<{ application: DriverVerificationApplication }>(
+        '/api/v1/driver/verification/application',
+        { method: 'POST', body: JSON.stringify({ vehicleCode, fuelType }) },
+      )
+    ).application;
+  }
+
+  async uploadVerificationFile(
+    field: VerificationFileField,
+    contentType: string,
+    base64: string,
+  ): Promise<void> {
+    await this.request(`/api/v1/driver/verification/application/files/${field}`, {
+      method: 'PUT',
+      body: JSON.stringify({ contentType, base64 }),
+    });
+  }
+
+  async getVerificationFile(
+    field: VerificationFileField,
+  ): Promise<{ contentType: string; base64: string } | null> {
+    return (
+      await this.request<{ file: { contentType: string; base64: string } | null }>(
+        `/api/v1/driver/verification/application/files/${field}`,
+      )
+    ).file;
+  }
+
+  async submitVerificationSection(section: VerificationSection): Promise<void> {
+    await this.request(`/api/v1/driver/verification/application/sections/${section}/submit`, {
+      method: 'POST',
+    });
+  }
+
+  async submitVerificationApplication(): Promise<{ status: string; submittedAt: string | null }> {
+    return this.request('/api/v1/driver/verification/application/submit', {
+      method: 'POST',
+    });
   }
 
   async updateProfile(data: {
