@@ -42,7 +42,7 @@ const floatingControlsRowVerticalOffset = 0;       // Vertical fine-tuning of th
 const floatingControlsRowBottomGap = 14;           // Vertical gap between the controls row and top edge of the swipeable card
 
 // 4) Swipeable duty status bottom sheet
-const sheetBottomOffset = 104;                     // Distance from bottom of stage to clear the fixed bottom navbar
+const sheetBottomOffset = 118;                     // Distance from bottom of stage to clear the fixed bottom navbar
 const sheetCollapsedPosition = 178;                // Collapsed sheet height
 const sheetExpandedPosition = 310;                 // Expanded sheet height
 
@@ -68,6 +68,25 @@ export function PilotHomeSheet({
   const [expanded, setExpanded] = useState(false);
   const [height] = useState(() => new Animated.Value(sheetCollapsedPosition));
   const [pulse] = useState(() => new Animated.Value(0.35));
+  const [clockNow, setClockNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isAvailable) return undefined;
+    const interval = setInterval(() => setClockNow(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [isAvailable]);
+
+  const displayedDate = new Date(clockNow);
+  const dateLabel = [
+    String(displayedDate.getDate()).padStart(2, '0'),
+    String(displayedDate.getMonth() + 1).padStart(2, '0'),
+    String(displayedDate.getFullYear()),
+  ].join('-');
+  const timeLabel = [
+    String(displayedDate.getHours()).padStart(2, '0'),
+    String(displayedDate.getMinutes()).padStart(2, '0'),
+    String(displayedDate.getSeconds()).padStart(2, '0'),
+  ].join(':');
 
   useEffect(() => {
     if (!isAvailable) {
@@ -105,12 +124,17 @@ export function PilotHomeSheet({
               ? true
               : gesture.dy > 35
                 ? false
-                : expanded;
+                : gesture.vy < -0.55
+                  ? true
+                  : gesture.vy > 0.55
+                    ? false
+                    : expanded;
           setExpanded(nextExpanded);
           Animated.spring(height, {
             toValue: nextExpanded ? sheetExpandedPosition : sheetCollapsedPosition,
-            damping: 18,
-            stiffness: 220,
+            damping: 24,
+            stiffness: 300,
+            velocity: gesture.vy,
             useNativeDriver: false,
           }).start();
         },
@@ -296,6 +320,17 @@ export function PilotHomeSheet({
                 <Text selectable={false} style={styles.searchingText}>Searching for rides</Text>
               </View>
             ) : null}
+            <View style={styles.loginInfoRow}>
+              <View style={styles.loginInfoColumn}>
+                <Text style={[styles.loginHeading, isAvailable && styles.loginHeadingUnderlined]}>Today</Text>
+                <Text selectable={false} style={styles.loginValue}>{dateLabel}</Text>
+              </View>
+              <View style={styles.loginInfoDivider} />
+              <View style={styles.loginInfoColumn}>
+                <Text style={[styles.loginHeading, isAvailable && styles.loginHeadingUnderlined]}>Login time</Text>
+                <Text selectable={false} style={styles.loginTime}>{timeLabel}</Text>
+              </View>
+            </View>
             {dutyError ? (
               <Text accessibilityRole="alert" nativeID="pilot-duty-error" selectable={false} style={styles.dutyErrorText}>
                 {dutyError}
@@ -397,8 +432,8 @@ const styles = StyleSheet.create({
     width: '100%',
     borderRadius: 24,
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.08)',
+    borderWidth: 5,
+    borderColor: '#000000',
   },
   handleArea: {
     height: 22,
@@ -414,14 +449,16 @@ const styles = StyleSheet.create({
   status: {
     flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
     paddingHorizontal: 18,
-    paddingBottom: 14,
+    paddingTop: 4,
+    paddingBottom: 10,
   },
   statusTitle: {
     color: '#10120E',
     fontFamily: 'AtWriter',
     fontSize: 20,
+    lineHeight: 24,
   },
   searchingRow: {
     flexDirection: 'row',
@@ -439,6 +476,43 @@ const styles = StyleSheet.create({
     color: '#687064',
     fontSize: 13,
     fontWeight: '700',
+  },
+  loginInfoRow: {
+    width: '82%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+  },
+  loginInfoColumn: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  loginInfoDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 38,
+    backgroundColor: '#D7DBD3',
+  },
+  loginHeading: {
+    color: '#687064',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  loginHeadingUnderlined: {
+    textDecorationLine: 'underline',
+  },
+  loginValue: {
+    marginTop: 5,
+    color: '#10120E',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  loginTime: {
+    marginTop: 5,
+    color: '#10120E',
+    fontFamily: 'Digital7',
+    fontSize: 24,
+    lineHeight: 28,
   },
   dutyErrorText: {
     marginTop: 8,

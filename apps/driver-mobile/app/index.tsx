@@ -41,6 +41,8 @@ import { PilotHomeMap } from '../components/PilotHomeMap';
 import { PilotHomeSheet } from '../components/PilotHomeSheet';
 import { PilotMenuScreen } from '../components/PilotMenuScreen';
 import { PilotVerifyAccountScreen, pickProfilePhoto } from '../components/PilotVerifyAccountScreen';
+import { DutySnakeBorder } from '../components/DutySnakeBorder';
+import { computeDutyBorderBottomOffset } from '../utils/dutySnakeGeometry';
 
 type AppSection = 'home' | 'earnings' | 'inbox' | 'menu' | 'profile';
 
@@ -205,6 +207,12 @@ export default function IndexScreen() {
   const tabIndicatorInitialized = useRef(false);
   const previousTabSection = useRef<AppSection>(section);
   const [recenterSignal, setRecenterSignal] = useState(0);
+  const [tabPositionerHeight, setTabPositionerHeight] = useState(0);
+
+  const borderBottomOffset = computeDutyBorderBottomOffset({
+    navClearanceHeight: tabPositionerHeight,
+    bottomInset: insets.bottom,
+  });
 
   const dashboardInFlight = useRef(false);
   const profileEpoch = useRef(0);
@@ -623,13 +631,22 @@ export default function IndexScreen() {
         throw new Error('Driver profile is still loading. Please try again.');
       }
       if (!profile.isAvailable) {
-        const permission = await Location.requestForegroundPermissionsAsync();
+        let permission = await Location.getForegroundPermissionsAsync();
+        if (!permission.granted) {
+          permission = await Location.requestForegroundPermissionsAsync();
+        }
         if (permission.status !== 'granted') {
           throw new Error('Location permission is required to go online. Enable it in system settings and try again.');
         }
         const location = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.Balanced,
         });
+        if (
+          !Number.isFinite(location.coords.latitude) ||
+          !Number.isFinite(location.coords.longitude)
+        ) {
+          throw new Error('A fresh device location could not be obtained. Please try again.');
+        }
         const updatedProfile = await driverApi.setAvailability(true, {
           latitude: location.coords.latitude,
           longitude: location.coords.longitude,
@@ -897,6 +914,10 @@ export default function IndexScreen() {
       {section === 'home' ? (
         <View style={styles.homeStage}>
           <PilotHomeMap recenterSignal={recenterSignal} />
+          <DutySnakeBorder
+            isAvailable={Boolean(profile?.isAvailable)}
+            bottomOffset={borderBottomOffset}
+          />
           <PilotHomeSheet
             isAvailable={Boolean(profile?.isAvailable)}
             working={working === 'availability'}
@@ -1077,6 +1098,10 @@ export default function IndexScreen() {
       <View
         pointerEvents="box-none"
         nativeID="pilot-tab-bar-positioner"
+        onLayout={(event) => {
+          const nextHeight = event.nativeEvent.layout.height;
+          setTabPositionerHeight((prev) => (Math.abs(prev - nextHeight) < 0.5 ? prev : nextHeight));
+        }}
         style={[styles.tabPositioner, { paddingBottom: Math.max(insets.bottom, 16) }]}
       >
         <View nativeID="pilot-tab-bar-container" style={styles.tabBar}>

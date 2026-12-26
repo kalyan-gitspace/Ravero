@@ -27,25 +27,11 @@ import type {
 type VehicleCode = 'BIKE' | 'SCOOTY' | 'AUTO' | 'CAR';
 type FuelType = 'FUEL' | 'EV';
 
-const vehicleGroups: {
-  category: string;
-  vehicles: { code: VehicleCode; name: string; image: number }[];
-}[] = [
-  {
-    category: 'Two-wheeler',
-    vehicles: [
-      { code: 'BIKE', name: 'Bike', image: require('../assets/vehicles/bike.jpeg') },
-      { code: 'SCOOTY', name: 'Scooty', image: require('../assets/vehicles/scooty.png') },
-    ],
-  },
-  {
-    category: 'Three-wheeler',
-    vehicles: [{ code: 'AUTO', name: 'Auto Rickshaw', image: require('../assets/vehicles/auto.jpeg') }],
-  },
-  {
-    category: 'Four-wheeler',
-    vehicles: [{ code: 'CAR', name: 'Car', image: require('../assets/vehicles/cab.jpeg') }],
-  },
+const vehicleOptions: { code: VehicleCode; name: string; image: number }[] = [
+  { code: 'BIKE', name: 'Bike', image: require('../assets/vehicles/bike.jpeg') },
+  { code: 'SCOOTY', name: 'Scooty', image: require('../assets/vehicles/scooty.png') },
+  { code: 'AUTO', name: 'Auto Rickshaw', image: require('../assets/vehicles/auto.jpeg') },
+  { code: 'CAR', name: 'Car', image: require('../assets/vehicles/cab.jpeg') },
 ];
 
 const documentSections: {
@@ -156,7 +142,7 @@ export function PilotVerifyAccountScreen({
   }, []);
 
   const selectedVehicleName = useMemo(
-    () => vehicleGroups.flatMap((group) => group.vehicles).find((vehicle) => vehicle.code === selectedVehicle)?.name,
+    () => vehicleOptions.find((vehicle) => vehicle.code === selectedVehicle)?.name,
     [selectedVehicle],
   );
 
@@ -254,56 +240,50 @@ export function PilotVerifyAccountScreen({
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
       <Pressable accessibilityRole="button" onPress={step === 'vehicle' ? onBack : () => setStep('vehicle')} style={styles.backButton}>
         <ArrowLeft color="#111111" size={20} />
-        <Text style={styles.backText}>Back</Text>
       </Pressable>
       {step === 'vehicle' ? (
         <>
           <Text style={styles.title}>Verify account</Text>
-          <Text style={styles.intro}>Choose a vehicle and fuel type to begin your verification.</Text>
-          {vehicleGroups.map((group) => (
-            <View key={group.category} style={styles.group}>
-              <Text style={styles.groupTitle}>{group.category}</Text>
-              <View style={styles.vehicleGrid}>
-                {group.vehicles.map((vehicle) => {
-                  const selected = selectedVehicle === vehicle.code;
-                  return (
-                    <Pressable
-                      key={vehicle.code}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      onPress={() => setSelectedVehicle(vehicle.code)}
-                      style={[styles.vehicleTile, selected && styles.vehicleTileSelected]}
-                    >
-                      <View style={styles.vehicleLogoWrap}>
-                        <Image source={vehicle.image} resizeMode="contain" style={styles.vehicleLogo} />
-                      </View>
-                      <Text style={[styles.vehicleName, selected && styles.vehicleNameSelected]}>{vehicle.name}</Text>
-                      <SelectionMark selected={selected} />
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-          ))}
-          {selectedVehicle ? (
-            <View style={styles.fuelPanel}>
-              <Text style={styles.groupTitle}>Choose fuel type</Text>
-              <View style={styles.fuelOptions}>
-                {(['FUEL', 'EV'] as const).map((fuel) => (
-                  <Pressable
-                    key={fuel}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: fuelType === fuel }}
-                    onPress={() => setFuelType(fuel)}
-                    style={[styles.fuelOption, fuelType === fuel && styles.fuelOptionSelected]}
-                  >
-                    <SelectionMark selected={fuelType === fuel} />
-                    <Text style={styles.fuelLabel}>{fuel === 'FUEL' ? 'Fuel' : 'EV'}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          ) : null}
+          <Text style={styles.intro}>Choose a vehicle to begin your verification.</Text>
+          <View style={styles.vehicleList}>
+            {vehicleOptions.map((vehicle) => {
+              const selected = selectedVehicle === vehicle.code;
+              return (
+                <Pressable
+                  key={vehicle.code}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => setSelectedVehicle(vehicle.code)}
+                  style={[styles.vehicleCard, selected && styles.vehicleCardSelected]}
+                >
+                  <View style={styles.vehicleCardTop}>
+                    <View style={styles.vehicleLogoWrap}>
+                      <Image source={vehicle.image} resizeMode="contain" style={styles.vehicleLogo} />
+                    </View>
+                    <Text style={[styles.vehicleName, selected && styles.vehicleNameSelected]}>{vehicle.name}</Text>
+                    <SelectionMark selected={selected} />
+                  </View>
+                  <View style={styles.fuelOptions}>
+                    {(['FUEL', 'EV'] as const).map((fuel) => (
+                      <Pressable
+                        key={fuel}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: selected && fuelType === fuel }}
+                        onPress={() => {
+                          setSelectedVehicle(vehicle.code);
+                          setFuelType(fuel);
+                        }}
+                        style={styles.fuelOption}
+                      >
+                        <SelectionMark selected={selected && fuelType === fuel} />
+                        <Text style={styles.fuelLabel}>{fuel === 'FUEL' ? 'Fuel' : 'EV'}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <Pressable
             accessibilityRole="button"
@@ -445,31 +425,36 @@ export async function pickProfilePhoto(): Promise<{ contentType: string; base64:
 
 const styles = StyleSheet.create({
   container: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 36, gap: 14 },
-  backButton: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 34 },
-  backText: { color: '#111111', fontSize: 13, fontWeight: '700' },
-  title: { color: '#10120E', fontSize: 23, fontWeight: '800' },
-  intro: { marginTop: -7, color: '#687064', fontSize: 13, lineHeight: 19 },
-  group: { gap: 9, marginTop: 3 },
-  groupTitle: { color: '#10120E', fontSize: 15, fontWeight: '800' },
-  vehicleGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  vehicleTile: {
-    width: '48%',
-    minHeight: 121,
-    flexGrow: 1,
-    position: 'relative',
+  backButton: {
+    alignSelf: 'flex-start',
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    padding: 10,
+  },
+  title: { color: '#10120E', fontSize: 23, fontWeight: '800' },
+  intro: { marginTop: -7, color: '#687064', fontSize: 13, lineHeight: 19 },
+  vehicleList: { gap: 9 },
+  vehicleCard: {
+    width: '100%',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderWidth: 1,
     borderColor: '#E2E6DE',
     borderRadius: 14,
     backgroundColor: '#FFFFFF',
   },
-  vehicleTileSelected: { borderColor: '#111111', borderWidth: 2 },
+  vehicleCardSelected: { borderColor: '#111111', borderWidth: 2, paddingHorizontal: 11, paddingVertical: 9 },
+  vehicleCardTop: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   vehicleLogoWrap: {
-    width: 60,
-    height: 60,
+    width: 56,
+    height: 56,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -477,7 +462,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F3F4F1',
   },
   vehicleLogo: { width: '100%', height: '100%' },
-  vehicleName: { color: '#242622', fontSize: 13, fontWeight: '700', textAlign: 'center' },
+  vehicleName: { flex: 1, color: '#242622', fontSize: 14, fontWeight: '700' },
   vehicleNameSelected: { color: '#111111' },
   selectionMark: {
     width: 21,
