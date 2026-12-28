@@ -82,12 +82,13 @@ const categories: {
     imageOffsetY: 0,
   },
   {
-    name: 'Transport',
-    image: require('../../assets/category-transport.jpeg'),
+    name: 'Parcel',
+    image: require('../../assets/category-package.jpeg'),
     imageScale: 1.55,
     imageOffsetX: 0,
     imageOffsetY: 0,
   },
+  // { name: 'Transport', image: require('../../assets/category-transport.jpeg'), ... } retained source for future reactivation.
   // Machinery and Outstation remain implemented but are hidden from this grid.
 ];
 

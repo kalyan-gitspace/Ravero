@@ -8,7 +8,7 @@ export const RIDE_CATEGORIES = [
   'Schedule',
   'Engage',
   'Rentals',
-  'Transport',
+  'Parcel',
 ] as const;
 
 export type RideCategory =
@@ -25,7 +25,7 @@ export const defaultServiceTypeByCategory: Record<RideCategory, RideServiceTypeC
   Schedule: 'SCHEDULE',
   Engage: 'ENGAGE',
   Rentals: 'CAB_ECO_AC',
-  Transport: 'TRANSPORT',
+  Parcel: 'TRANSPORT',
   Machinery: 'MACHINERY',
   Outstation: 'OUTSTATION',
 };
@@ -38,7 +38,8 @@ export function getRideCategoryForServiceType(code: RideServiceTypeCode): RideCa
   if (code === 'SCHEDULE') return 'Schedule';
   if (code === 'ENGAGE') return 'Engage';
   if (code === 'RENTALS') return 'Rentals';
-  if (code === 'TRANSPORT') return 'Transport';
+  // Transport remains implemented in the API and is intentionally retained for reactivation.
+  if (code === 'TRANSPORT') return 'Parcel';
   if (code === 'MACHINERY') return 'Machinery';
   return 'Outstation';
 }

@@ -27,6 +27,24 @@ export interface DriverProfileRecord {
   isPhoneVerified: boolean;
   verificationStatus: string;
   isAvailable: boolean;
+  dutyStartedAt: Date | null;
+  dutyDate: string | null;
+  cumulativeDutyMs: number;
+  getRides: boolean;
+  getParcels: boolean;
+  preferredRegions: unknown[];
+  returnLocation: {
+    name: string;
+    address: string;
+    placeId?: string;
+    latitude: number;
+    longitude: number;
+  } | null;
+  returnLocationRadiusKm: number;
+  regionCards: unknown[];
+  returnLocationCards: unknown[];
+  activeFilterType: 'REGION' | 'RETURN_LOCATION' | null;
+  activeFilterCardId: string | null;
   currentLatitude: number | null;
   currentLongitude: number | null;
   locationUpdatedAt: Date | null;
@@ -47,6 +65,23 @@ export interface DriverProfileUpdate {
     registrationNumber: string;
     serviceTypeCode?: string;
   };
+}
+
+export interface DriverFilterPreferences {
+  getRides: boolean;
+  getParcels: boolean;
+  preferredRegions: unknown[];
+  returnLocation: {
+    name: string;
+    address: string;
+    latitude: number;
+    longitude: number;
+  } | null;
+  returnLocationRadiusKm: number;
+  regionCards: unknown[];
+  returnLocationCards: unknown[];
+  activeFilterType: 'REGION' | 'RETURN_LOCATION' | null;
+  activeFilterCardId: string | null;
 }
 
 export interface DriverCoordinates {
@@ -155,6 +190,7 @@ export interface DriverNotification {
 export interface DriverRepository {
   getProfile(userId: string): Promise<DriverProfileRecord | null>;
   updateProfile(userId: string, input: DriverProfileUpdate): Promise<DriverProfileRecord>;
+  updatePreferences(userId: string, input: DriverFilterPreferences): Promise<DriverProfileRecord>;
   setAvailability(
     userId: string,
     isAvailable: boolean,

@@ -319,7 +319,18 @@ export default function HomeScreen() {
 
         <View style={styles.section}>
           <SectionHeading title="Choose a service category" />
-          <ServiceCategoryGrid selected={selectedCategory} onSelect={selectCategory} />
+          <ServiceCategoryGrid
+            selected={selectedCategory}
+            onSelect={(category) => {
+              if (category === 'Parcel') {
+                selectCategory(category);
+                setBookingError('Parcel booking is Coming Soon.');
+                return;
+              }
+              setBookingError(null);
+              selectCategory(category);
+            }}
+          />
         </View>
         {bookingError ? (
           <Text accessibilityRole="alert" style={styles.bookingError}>

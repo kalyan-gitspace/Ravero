@@ -32,7 +32,8 @@ const categories: {
   { title: 'Schedule', detail: 'Choose a future date and time', code: 'SCHEDULE', category: 'Schedule', image: require('../../assets/category-schedule.jpeg') },
   { title: 'Engage', detail: 'Fare not configured', code: 'ENGAGE', category: 'Engage', image: require('../../assets/category-engage.png') },
   { title: 'Rentals', detail: 'Three AC Cab rental types', code: 'RENTALS', category: 'Rentals', image: require('../../assets/category-rentals.jpeg') },
-  { title: 'Transport', detail: 'Commercial transport', code: 'TRANSPORT', category: 'Transport', image: require('../../assets/category-transport.jpeg') },
+  { title: 'Parcel', detail: 'Coming Soon', code: 'TRANSPORT', category: 'Parcel', image: require('../../assets/category-package.jpeg') },
+  // { title: 'Transport', detail: 'Commercial transport', code: 'TRANSPORT', category: 'Transport', image: require('../../assets/category-transport.jpeg') },
   // { title: 'Machinery', detail: 'Specialised vehicle service', code: 'MACHINERY', category: 'Machinery', image: require('../../assets/category-machinery.png') },
   // { title: 'Outstation', detail: 'Intercity travel', code: 'OUTSTATION', category: 'Outstation', image: require('../../assets/category-outstation.png') },
 ];
@@ -62,6 +63,12 @@ export default function CategoriesScreen() {
   };
 
   const selectCategoryFromCard = (category: typeof categories[number]) => {
+    if (category.category === 'Parcel') {
+      selectServiceType(category.code);
+      setLocationError('Parcel booking is Coming Soon.');
+      setLocationSheetOpen(false);
+      return;
+    }
     if (category.category === 'Rentals') {
       selectRentalServiceType('CAB_ECO_AC');
     } else {

@@ -87,7 +87,8 @@ function getBookingServiceName(booking: CustomerBooking): string {
     CAB_XL_AC: 'Ravero-XL AC',
     RENTALS: 'Rentals',
     SCHEDULE: 'Schedule',
-    TRANSPORT: 'Transport',
+    // Transport implementation is retained; display replacement is Parcel.
+    TRANSPORT: 'Parcel',
     MACHINERY: 'Machinery',
     OUTSTATION: 'Outstation',
   };

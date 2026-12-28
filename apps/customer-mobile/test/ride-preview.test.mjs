@@ -94,7 +94,7 @@ test('active service categories retain their order and map to independent servic
     'Schedule',
     'Engage',
     'Rentals',
-    'Transport',
+    'Parcel',
   ]);
 
   for (const [serviceType, category, supported] of [

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AppError } from '../src/errors/AppError.js';
+import { istDateKey, istMidnightUtcMs, matchesDriverFilters } from '../src/driver/prismaRepository.js';
 import {
   DRIVER_LOCATION_FRESHNESS_MS,
   DRIVER_MATCHING_RADIUS_KM,
@@ -14,6 +15,7 @@ import type {
   DriverNotification,
   DriverProfileRecord,
   DriverProfileUpdate,
+  DriverFilterPreferences,
   DriverRepository,
   DriverRideRecord,
   DriverRideRequest,
@@ -30,6 +32,31 @@ class FakeDriverRepository implements DriverRepository {
   async updateProfile(userId: string, input: DriverProfileUpdate): Promise<DriverProfileRecord> {
     this.calls.push({ method: 'updateProfile', args: [userId, input] });
     throw new Error('not used');
+  }
+  async updatePreferences(userId: string, input: DriverFilterPreferences): Promise<DriverProfileRecord> {
+    this.calls.push({ method: 'updatePreferences', args: [userId, input] });
+    return {
+      id: 'profile-1',
+      userId,
+      phone: '+919999999999',
+      fullName: 'Test Pilot',
+      accountStatus: 'ACTIVE',
+      isPhoneVerified: true,
+      verificationStatus: 'APPROVED',
+      isAvailable: true,
+      dutyStartedAt: new Date('2026-03-01T04:00:00.000Z'),
+      getRides: input.getRides,
+      getParcels: input.getParcels,
+      preferredRegions: input.preferredRegions,
+      returnLocation: input.returnLocation,
+      returnLocationRadiusKm: input.returnLocationRadiusKm,
+      currentLatitude: 17.38,
+      currentLongitude: 78.48,
+      locationUpdatedAt: new Date('2026-03-01T10:00:00.000Z'),
+      driverLicenseNumber: null,
+      documents: [],
+      vehicle: null,
+    };
   }
   async setAvailability(
     userId: string,
@@ -114,6 +141,42 @@ class FakeDriverRepository implements DriverRepository {
   }
 }
 
+test('IST duty dates and midnight boundaries are calculated from UTC timestamps', () => {
+  assert.equal(istDateKey(new Date('2026-12-28T18:29:59.000Z')), '2026-12-28');
+  assert.equal(istDateKey(new Date('2026-12-28T18:30:00.000Z')), '2026-12-29');
+  assert.equal(
+    new Date(istMidnightUtcMs('2026-12-29')).toISOString(),
+    '2026-12-28T18:30:00.000Z',
+  );
+});
+
+test('saved geographical filters support region and unrestricted matching', () => {
+  const booking = {
+    isRental: false,
+    serviceType: { code: 'AUTO' },
+    pickupAddress: { latitude: 17.38, longitude: 78.54 },
+    dropoffAddress: { latitude: 17.39, longitude: 78.55 },
+  };
+  const polygon = {
+    type: 'Polygon',
+    coordinates: [[[78.54, 17.38], [78.56, 17.38], [78.56, 17.40], [78.54, 17.40], [78.54, 17.38]]],
+  };
+  assert.equal(matchesDriverFilters({
+    getRides: true,
+    getParcels: true,
+    preferredRegions: [{ name: 'LB Nagar', boundary: polygon }],
+    returnLocation: null,
+    returnLocationRadiusKm: 5,
+  }, booking), true);
+  assert.equal(matchesDriverFilters({
+    getRides: true,
+    getParcels: true,
+    preferredRegions: [],
+    returnLocation: null,
+    returnLocationRadiusKm: 5,
+  }, booking), true);
+});
+
 test('driver cannot go online without valid location coordinates', async () => {
   const repository = new FakeDriverRepository();
   const service = new DriverService(repository);
@@ -127,6 +190,27 @@ test('driver cannot go online without valid location coordinates', async () => {
     (error: unknown) => error instanceof AppError && error.code === 'DRIVER_LOCATION_REQUIRED',
   );
   assert.equal(repository.calls.length, 0);
+});
+
+test('driver filter preferences are persisted through the authenticated service', async () => {
+  const repository = new FakeDriverRepository();
+  const service = new DriverService(repository);
+  const preferences: DriverFilterPreferences = {
+    getRides: true,
+    getParcels: false,
+    preferredRegions: [],
+    returnLocation: null,
+    returnLocationRadiusKm: 5,
+  };
+
+  const profile = await service.updatePreferences('driver-1', preferences);
+
+  assert.equal(profile.getRides, true);
+  assert.equal(profile.getParcels, false);
+  assert.deepEqual(repository.calls[0], {
+    method: 'updatePreferences',
+    args: ['driver-1', preferences],
+  });
 });
 
 test('ride matching uses the agreed radius, freshness, and offer expiry', async () => {

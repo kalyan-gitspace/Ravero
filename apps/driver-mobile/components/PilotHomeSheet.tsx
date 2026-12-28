@@ -48,21 +48,29 @@ const sheetExpandedPosition = 310;                 // Expanded sheet height
 
 interface PilotHomeSheetProps {
   isAvailable: boolean;
+  dutyStartedAt?: string | null;
+  dutyDate?: string | null;
+  cumulativeDutyMs?: number;
   working: boolean;
   earningsLoading: boolean;
   todayEarnings: number;
   dutyError?: string | null;
   onToggleDuty: () => void;
+  onOpenFilters: () => void;
   onRecenter: () => void;
 }
 
 export function PilotHomeSheet({
   isAvailable,
+  dutyStartedAt,
+  dutyDate,
+  cumulativeDutyMs = 0,
   working,
   earningsLoading,
   todayEarnings,
   dutyError,
   onToggleDuty,
+  onOpenFilters,
   onRecenter,
 }: PilotHomeSheetProps) {
   const [expanded, setExpanded] = useState(false);
@@ -76,16 +84,44 @@ export function PilotHomeSheet({
     return () => clearInterval(interval);
   }, [isAvailable]);
 
-  const displayedDate = new Date(clockNow);
-  const dateLabel = [
-    String(displayedDate.getDate()).padStart(2, '0'),
-    String(displayedDate.getMonth() + 1).padStart(2, '0'),
-    String(displayedDate.getFullYear()),
-  ].join('-');
+  const istParts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).formatToParts(new Date(clockNow));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    istParts.find((item) => item.type === type)?.value ?? '';
+  const dateLabel = `${part('day')}-${part('month')}-${part('year')}`;
+  const dutyStartMs = dutyStartedAt ? Date.parse(dutyStartedAt) : NaN;
+  const elapsedSeconds = Math.max(
+    0,
+    Math.floor(
+      (() => {
+        const now = new Date(clockNow);
+        const istNow = new Date(now.getTime() + 330 * 60 * 1000);
+        const istToday = `${istNow.getUTCFullYear()}-${String(istNow.getUTCMonth() + 1).padStart(2, '0')}-${String(istNow.getUTCDate()).padStart(2, '0')}`;
+        const base = dutyDate === istToday ? cumulativeDutyMs : 0;
+        const istMidnightUtc =
+          Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) -
+          330 * 60 * 1000;
+        const segmentStart = isAvailable && Number.isFinite(dutyStartMs)
+          ? Math.max(dutyStartMs, istMidnightUtc)
+          : istMidnightUtc;
+        const activeSegment = isAvailable && Number.isFinite(dutyStartMs)
+          ? Math.max(0, clockNow - segmentStart)
+          : 0;
+        return (base + activeSegment) / 1000;
+      })(),
+    ),
+  );
+  const elapsedHours = Math.floor(elapsedSeconds / 3600);
+  const elapsedMinutes = Math.floor((elapsedSeconds % 3600) / 60);
+  const elapsedRemainder = elapsedSeconds % 60;
   const timeLabel = [
-    String(displayedDate.getHours()).padStart(2, '0'),
-    String(displayedDate.getMinutes()).padStart(2, '0'),
-    String(displayedDate.getSeconds()).padStart(2, '0'),
+    String(elapsedHours).padStart(2, '0'),
+    String(elapsedMinutes).padStart(2, '0'),
+    String(elapsedRemainder).padStart(2, '0'),
   ].join(':');
 
   useEffect(() => {
@@ -220,8 +256,9 @@ export function PilotHomeSheet({
             <Pressable
               accessibilityLabel="Filter rides"
               accessibilityRole="button"
-              disabled
+              disabled={false}
               nativeID="pilot-filter-button"
+              onPress={onOpenFilters}
               style={[
                 styles.circleControlButton,
                 {
@@ -404,10 +441,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   dutyOn: {
-    backgroundColor: '#166534',
+    backgroundColor: '#E53935',
   },
   dutyOff: {
-    backgroundColor: '#E53935',
+    backgroundColor: '#16A34A',
   },
   dutyButtonText: {
     color: '#FFFFFF',

@@ -187,6 +187,18 @@ model DriverProfile {
   locationHeading   Decimal?  @db.Decimal(5, 2)
   locationSpeed     Decimal?  @db.Decimal(8, 2)
   preferredAreas      String[]  @default([])
+  dutyStartedAt       DateTime?
+  dutyDate            String?   @db.VarChar(10)
+  cumulativeDutyMs    Int       @default(0)
+  getRides            Boolean   @default(true)
+  getParcels          Boolean   @default(true)
+  preferredRegions    Json      @default("[]")
+  returnLocation      Json?
+  returnLocationRadiusKm Decimal @default(5) @db.Decimal(6, 2)
+  regionCards         Json      @default("[]")
+  returnLocationCards Json      @default("[]")
+  activeFilterType    String?   @db.VarChar(16)
+  activeFilterCardId  String?   @db.VarChar(64)
   rating              Decimal?  @db.Decimal(3, 2)
   totalTrips          Int       @default(0)
   createdAt           DateTime  @default(now())
@@ -198,9 +210,25 @@ model DriverProfile {
   profilePhoto       DriverProfilePhoto?
   verificationApplications DriverVerificationApplication[]
   benefitRedemptions DriverBenefitRedemption[]
+  dutyDays            DriverDutyDay[]
 
   @@index([isAvailable, locationUpdatedAt])
   @@map("driver_profiles")
+}
+
+model DriverDutyDay {
+  id               String   @id @default(uuid()) @db.Uuid
+  driverProfileId  String   @db.Uuid
+  dateKey          String   @db.VarChar(10)
+  cumulativeDutyMs Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  driverProfile DriverProfile @relation(fields: [driverProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([driverProfileId, dateKey])
+  @@index([dateKey])
+  @@map("driver_duty_days")
 }
 
 model AdminProfile {

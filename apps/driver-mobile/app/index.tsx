@@ -10,17 +10,19 @@ import {
   KeyboardAvoidingView,
   Linking,
   Alert,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  Switch,
   View,
 } from 'react-native';
 import * as Location from 'expo-location';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bell, House, WalletCards, Inbox, Menu as MenuIcon } from 'lucide-react-native';
+import { Bell, House, WalletCards, Inbox, Menu as MenuIcon, Search, X } from 'lucide-react-native';
 import type { LucideIcon } from 'lucide-react-native';
 import { BlurView } from 'expo-blur';
 import { DriverApiError, driverApi } from '../src/api/client';
@@ -43,8 +45,24 @@ import { PilotMenuScreen } from '../components/PilotMenuScreen';
 import { PilotVerifyAccountScreen, pickProfilePhoto } from '../components/PilotVerifyAccountScreen';
 import { DutySnakeBorder } from '../components/DutySnakeBorder';
 import { computeDutyBorderBottomOffset } from '../utils/dutySnakeGeometry';
+import { DriverFilterMap } from '../components/DriverFilterMap';
 
 type AppSection = 'home' | 'earnings' | 'inbox' | 'menu' | 'profile';
+
+type RegionFilter = {
+  name: string;
+  placeId?: string;
+  boundary: { type: 'Polygon' | 'MultiPolygon'; coordinates: unknown };
+};
+type RegionCard = { id: string; regions: RegionFilter[] };
+type ReturnLocationCard = {
+  id: string;
+  name: string;
+  address: string;
+  placeId?: string;
+  latitude: number;
+  longitude: number;
+};
 
 const driverVehicleTypes = [
   { code: 'BIKE', label: 'Bike' },
@@ -186,6 +204,31 @@ export default function IndexScreen() {
   const [rides, setRides] = useState<DriverRide[]>([]);
   const [earnings, setEarnings] = useState<DriverEarnings | null>(null);
   const [notifications, setNotifications] = useState<DriverNotification[]>([]);
+  const [filterVisible, setFilterVisible] = useState(false);
+  const [getRides, setGetRides] = useState(true);
+  const [getParcels, setGetParcels] = useState(true);
+  const [preferredRegions, setPreferredRegions] = useState<unknown[]>([]);
+  const [returnLocation, setReturnLocation] = useState<{
+    name: string;
+    address: string;
+    placeId?: string;
+    latitude: number;
+    longitude: number;
+  } | null>(null);
+  const [returnLocationRadiusKm, setReturnLocationRadiusKm] = useState(5);
+  const [regionSearch, setRegionSearch] = useState('');
+  const [regionResults, setRegionResults] = useState<{ id: string; name: string; displayName: string; coordinates: { latitude: number; longitude: number } }[]>([]);
+  const [locationSearch, setLocationSearch] = useState('');
+  const [locationResults, setLocationResults] = useState<{ id: string; name: string; displayName: string; coordinates: { latitude: number; longitude: number } }[]>([]);
+  const [regionCards, setRegionCards] = useState<RegionCard[]>([]);
+  const [returnLocationCards, setReturnLocationCards] = useState<ReturnLocationCard[]>([]);
+  const [activeFilterType, setActiveFilterType] = useState<'REGION' | 'RETURN_LOCATION' | null>(null);
+  const [activeFilterCardId, setActiveFilterCardId] = useState<string | null>(null);
+  const [selectedRegionSuggestion, setSelectedRegionSuggestion] = useState<{ id: string; name: string; displayName: string; coordinates: { latitude: number; longitude: number } } | null>(null);
+  const [regionDraft, setRegionDraft] = useState<RegionFilter[]>([]);
+  const [selectedLocationSuggestion, setSelectedLocationSuggestion] = useState<{ id: string; name: string; displayName: string; coordinates: { latitude: number; longitude: number } } | null>(null);
+  const [manualDrawing, setManualDrawing] = useState(false);
+  const [manualDrawingPoints, setManualDrawingPoints] = useState<{ latitude: number; longitude: number }[]>([]);
   const [section, setSection] = useState<AppSection>('home');
   const [menuScreen, setMenuScreen] = useState<'menu' | 'verify-account'>('menu');
   const [error, setError] = useState<string | null>(null);
@@ -659,9 +702,197 @@ export default function IndexScreen() {
         profileEpoch.current += 1;
         setProfile(updatedProfile);
         setRequests([]);
-        setNotice('You are offline.');
+        setNotice(null);
       }
       await reloadDashboard();
+    });
+  };
+
+  const openFilters = async () => {
+    try {
+      const preferences = await driverApi.getPreferences();
+      setGetRides(preferences.getRides);
+      setGetParcels(preferences.getParcels);
+      setPreferredRegions(preferences.preferredRegions);
+      setReturnLocation(preferences.returnLocation);
+      setReturnLocationRadiusKm(preferences.returnLocationRadiusKm);
+      setRegionCards((preferences as unknown as { regionCards?: RegionCard[] }).regionCards ?? []);
+      setReturnLocationCards((preferences as unknown as { returnLocationCards?: ReturnLocationCard[] }).returnLocationCards ?? []);
+      setActiveFilterType((preferences as unknown as { activeFilterType?: 'REGION' | 'RETURN_LOCATION' | null }).activeFilterType ?? null);
+      setActiveFilterCardId((preferences as unknown as { activeFilterCardId?: string | null }).activeFilterCardId ?? null);
+    } catch (filterError) {
+      setError(filterError instanceof Error ? filterError.message : 'Could not load filter preferences.');
+    }
+    setFilterVisible(true);
+  };
+
+  const searchRegion = async () => {
+    try {
+      setRegionResults(await driverApi.searchPlaces(regionSearch));
+      setError(null);
+    } catch (searchError) {
+      setError(searchError instanceof Error ? searchError.message : 'Could not search regions.');
+    }
+  };
+
+  const searchReturnLocation = async () => {
+    try {
+      setLocationResults(await driverApi.searchPlaces(locationSearch));
+      setError(null);
+    } catch (searchError) {
+      setError(searchError instanceof Error ? searchError.message : 'Could not search locations.');
+    }
+  };
+
+  useEffect(() => {
+    const query = regionSearch.trim();
+    if (query.length < 2) {
+      return;
+    }
+    const timer = setTimeout(() => void searchRegion(), 350);
+    return () => clearTimeout(timer);
+  }, [regionSearch]);
+
+  useEffect(() => {
+    const query = locationSearch.trim();
+    if (query.length < 2) {
+      return;
+    }
+    const timer = setTimeout(() => void searchReturnLocation(), 350);
+    return () => clearTimeout(timer);
+  }, [locationSearch]);
+
+  const addSelectedRegion = async () => {
+    if (!selectedRegionSuggestion) {
+      setError('Select a Google Places result before adding a region.');
+      return;
+    }
+    try {
+      const boundary = await driverApi.getRegionBoundary(selectedRegionSuggestion);
+      if (!boundary.boundaryAvailable || !boundary.region) {
+        setManualDrawing(true);
+        setError(boundary.message ?? 'A reliable administrative boundary was not found for this location.');
+        return;
+      }
+      const region = boundary.region;
+      setRegionDraft((current) => {
+        if (current.some((item) => item.placeId === region.placeId)) return current;
+        return [...current, region];
+      });
+      setPreferredRegions((current) => {
+        if (current.some((item) => (item as { placeId?: string }).placeId === region.placeId)) return current;
+        return [...current, region];
+      });
+      setRegionResults([]);
+      setSelectedRegionSuggestion(null);
+      setRegionSearch('');
+      setError(null);
+    } catch (boundaryError) {
+      setError(boundaryError instanceof Error ? boundaryError.message : 'Administrative boundary unavailable.');
+    }
+  };
+
+  const saveRegionCard = () => {
+    if (regionDraft.length === 0) {
+      setError('Add at least one region before saving a region card.');
+      return;
+    }
+    const id = `region-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setRegionCards((current) => [...current, { id, regions: regionDraft }]);
+    setRegionDraft([]);
+    setPreferredRegions([]);
+    setError(null);
+  };
+
+  const addLocationCard = () => {
+    if (!selectedLocationSuggestion) {
+      setError('Select a Google Places result before adding a destination.');
+      return;
+    }
+    const id = `location-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const card: ReturnLocationCard = {
+      id,
+      name: selectedLocationSuggestion.name,
+      address: selectedLocationSuggestion.displayName,
+      placeId: selectedLocationSuggestion.id,
+      latitude: selectedLocationSuggestion.coordinates.latitude,
+      longitude: selectedLocationSuggestion.coordinates.longitude,
+    };
+    setReturnLocationCards((current) => {
+      if (current.some((item) => item.placeId === card.placeId)) return current;
+      return [...current, card];
+    });
+    setSelectedLocationSuggestion(null);
+    setLocationResults([]);
+    setLocationSearch('');
+    setReturnLocation(card);
+  };
+
+  const addManualRegion = () => {
+    if (!selectedRegionSuggestion) {
+      setError('Select a Google Places result before drawing a custom region.');
+      return;
+    }
+    if (manualDrawingPoints.length < 3) {
+      setError('Draw at least three points on the map before adding the custom region.');
+      return;
+    }
+    const ring = [
+      ...manualDrawingPoints.map((point) => [point.longitude, point.latitude]),
+      [manualDrawingPoints[0].longitude, manualDrawingPoints[0].latitude],
+    ];
+    const region: RegionFilter = {
+      name: selectedRegionSuggestion.name,
+      placeId: `drawn-${selectedRegionSuggestion.id}`,
+      boundary: { type: 'Polygon', coordinates: [ring] },
+    };
+    setRegionDraft((current) => {
+      if (current.some((item) => item.placeId === region.placeId)) return current;
+      return [...current, region];
+    });
+    setPreferredRegions((current) => {
+      if (current.some((item) => (item as { placeId?: string }).placeId === region.placeId)) return current;
+      return [...current, region];
+    });
+    setManualDrawing(false);
+    setManualDrawingPoints([]);
+    setRegionResults([]);
+    setSelectedRegionSuggestion(null);
+    setRegionSearch('');
+    setError(null);
+  };
+
+  const saveFilters = async () => {
+    await runAction('preferences', async () => {
+      const savedReturnLocation = returnLocation
+        ? {
+            name: returnLocation.name,
+            address: returnLocation.address,
+            ...(returnLocation.placeId ? { placeId: returnLocation.placeId } : {}),
+            latitude: returnLocation.latitude,
+            longitude: returnLocation.longitude,
+          }
+        : null;
+      const updated = await driverApi.updatePreferences({
+        getRides,
+        getParcels,
+        preferredRegions,
+        returnLocation: savedReturnLocation,
+        returnLocationRadiusKm,
+        regionCards,
+        returnLocationCards,
+        activeFilterType,
+        activeFilterCardId,
+      });
+      setProfile(updated);
+      setFilterVisible(false);
+      if (activeFilterType === 'REGION') {
+        setNotice('You will get rides only in your selected region(s).');
+      } else if (activeFilterType === 'RETURN_LOCATION') {
+        setNotice('You will get rides targeting your selected location.');
+      } else {
+        setNotice('Location filters cleared. You are open to all eligible rides.');
+      }
     });
   };
 
@@ -920,11 +1151,15 @@ export default function IndexScreen() {
           />
           <PilotHomeSheet
             isAvailable={Boolean(profile?.isAvailable)}
+            dutyStartedAt={profile?.dutyStartedAt}
+            dutyDate={profile?.dutyDate}
+            cumulativeDutyMs={profile?.cumulativeDutyMs}
             working={working === 'availability'}
             earningsLoading={!earnings}
             todayEarnings={earnings?.todayEarnings ?? 0}
             dutyError={error}
             onToggleDuty={() => void toggleAvailability()}
+            onOpenFilters={() => void openFilters()}
             onRecenter={() => setRecenterSignal((value) => value + 1)}
           />
         </View>
@@ -1094,6 +1329,279 @@ export default function IndexScreen() {
         ) : null}
       </ScrollView>
       )}
+
+      <Modal
+        visible={filterVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setFilterVisible(false)}
+      >
+        <View style={styles.filterModalBackdrop}>
+          <View style={styles.filterPanel}>
+            <View style={styles.filterHeader}>
+              <Text style={styles.filterTitle}>Ride filters</Text>
+              <Pressable accessibilityLabel="Close filter panel" accessibilityRole="button" onPress={() => setFilterVisible(false)} style={styles.filterCloseButton}>
+                <X size={18} />
+              </Pressable>
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.filterContent}>
+              <View style={styles.filterSwitchRow}>
+                <Text style={styles.filterLabel}>Get-Rides</Text>
+                <Switch value={getRides} onValueChange={setGetRides} trackColor={{ true: '#16A34A' }} />
+              </View>
+              <View style={styles.filterSwitchRow}>
+                <Text style={styles.filterLabel}>Get-Parcels</Text>
+                <Switch value={getParcels} onValueChange={setGetParcels} trackColor={{ true: '#16A34A' }} />
+              </View>
+
+              <Text style={styles.filterSectionTitle}>Get specific region rides</Text>
+              <View style={styles.filterSearchRow}>
+                <TextInput
+                  value={regionSearch}
+                  onChangeText={(text) => {
+                    setRegionSearch(text);
+                    if (text.trim().length < 2) setRegionResults([]);
+                  }}
+                  onSubmitEditing={() => void searchRegion()}
+                  placeholder="Search region"
+                  style={styles.filterSearchInput}
+                />
+                <Pressable accessibilityLabel="Search region" accessibilityRole="button" onPress={() => void searchRegion()} style={styles.filterSearchButton}>
+                  <Search size={18} />
+                </Pressable>
+                <Pressable accessibilityLabel="Add selected region" accessibilityRole="button" onPress={() => void addSelectedRegion()} style={styles.filterAddButton}>
+                  <Text style={styles.filterAddText}>+</Text>
+                </Pressable>
+              </View>
+              {regionResults.map((result) => (
+                <Pressable
+                  key={result.id}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setSelectedRegionSuggestion(result);
+                    setRegionSearch(result.displayName);
+                    setRegionResults([]);
+                  }}
+                  style={styles.filterResult}
+                >
+                  <Text style={styles.filterResultName}>{result.displayName}</Text>
+                </Pressable>
+              ))}
+              <DriverFilterMap
+                coordinate={null}
+                regions={preferredRegions as { boundary: { coordinates: number[][][] } }[]}
+                drawingMode={manualDrawing}
+                drawingPoints={manualDrawingPoints}
+                onDrawingPoint={(point) => {
+                  setManualDrawingPoints((current) => [...current, point]);
+                }}
+              />
+              {manualDrawing ? (
+                <View style={styles.manualDrawingCard}>
+                  <Text style={styles.manualDrawingTitle}>Draw this custom region</Text>
+                  <Text style={styles.manualDrawingCopy}>Tap the map to add at least three polygon points. This is a user-drawn region, not an administrative boundary.</Text>
+                  <View style={styles.manualDrawingActions}>
+                    <Pressable accessibilityRole="button" onPress={() => setManualDrawingPoints([])} style={styles.manualDrawingSecondary}>
+                      <Text style={styles.manualDrawingSecondaryText}>Clear points</Text>
+                    </Pressable>
+                    <Pressable accessibilityRole="button" onPress={addManualRegion} style={styles.manualDrawingPrimary}>
+                      <Text style={styles.manualDrawingPrimaryText}>Add drawn region</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : null}
+              {regionDraft.length ? (
+                <View style={styles.regionDraftCard}>
+                  {regionDraft.map((region) => (
+                    <Pressable
+                      key={region.placeId ?? region.name}
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setRegionDraft((current) => current.filter((item) => item.placeId !== region.placeId));
+                        setPreferredRegions((current) => current.filter((item) => (item as { placeId?: string }).placeId !== region.placeId));
+                      }}
+                      style={styles.regionChip}
+                    >
+                      <Text style={styles.regionChipText}>{region.name} ×</Text>
+                    </Pressable>
+                  ))}
+                  <Pressable accessibilityRole="button" onPress={saveRegionCard} style={styles.smallBlackButton}>
+                    <Text style={styles.smallBlackButtonText}>Save region card</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+              {regionCards.map((card) => (
+                <View key={card.id} style={styles.savedCard}>
+                  <Pressable
+                    accessibilityLabel={activeFilterCardId === card.id ? 'Unselect region card' : 'Select region card'}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      if (activeFilterType === 'REGION' && activeFilterCardId === card.id) {
+                        setActiveFilterType(null);
+                        setActiveFilterCardId(null);
+                        setPreferredRegions([]);
+                      } else {
+                        setActiveFilterType('REGION');
+                        setActiveFilterCardId(card.id);
+                        setPreferredRegions(card.regions);
+                      }
+                      setReturnLocation(null);
+                    }}
+                    style={[styles.selectionControl, activeFilterType === 'REGION' && activeFilterCardId === card.id && styles.selectionControlActive]}
+                  >
+                    {activeFilterType === 'REGION' && activeFilterCardId === card.id ? <Text style={styles.selectionTick}>✓</Text> : null}
+                  </Pressable>
+                  <View style={styles.savedCardCopy}>
+                    {card.regions.map((region) => (
+                      <View key={region.placeId ?? region.name} style={styles.savedRegionRow}>
+                        <Text style={styles.savedCardName}>{region.name}</Text>
+                        <Pressable
+                          accessibilityLabel={`Remove ${region.name}`}
+                          accessibilityRole="button"
+                          onPress={() => {
+                            const nextRegions = card.regions.filter((item) => item.placeId !== region.placeId);
+                            if (nextRegions.length === 0) {
+                              setRegionCards((current) => current.filter((item) => item.id !== card.id));
+                              if (activeFilterCardId === card.id) {
+                                setActiveFilterType(null);
+                                setActiveFilterCardId(null);
+                                setPreferredRegions([]);
+                              }
+                            } else {
+                              setRegionCards((current) => current.map((item) => item.id === card.id ? { ...item, regions: nextRegions } : item));
+                              if (activeFilterCardId === card.id) setPreferredRegions(nextRegions);
+                            }
+                          }}
+                        >
+                          <Text style={styles.savedCardX}>×</Text>
+                        </Pressable>
+                      </View>
+                    ))}
+                  </View>
+                  <Pressable
+                    accessibilityLabel="Delete region card"
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setRegionCards((current) => current.filter((item) => item.id !== card.id));
+                      if (activeFilterCardId === card.id) {
+                        setActiveFilterType(null);
+                        setActiveFilterCardId(null);
+                        setPreferredRegions([]);
+                      }
+                    }}
+                    style={styles.deleteButton}
+                  >
+                    <Text style={styles.deleteButtonText}>Delete</Text>
+                  </Pressable>
+                </View>
+              ))}
+              <Text style={styles.filterSectionTitle}>Return to certain location</Text>
+              <View style={styles.filterSearchRow}>
+                <TextInput
+                  value={locationSearch}
+                  onChangeText={(text) => {
+                    setLocationSearch(text);
+                    if (text.trim().length < 2) setLocationResults([]);
+                  }}
+                  onSubmitEditing={() => void searchReturnLocation()}
+                  placeholder="Search destination"
+                  style={styles.filterSearchInput}
+                />
+                <Pressable accessibilityLabel="Search destination" accessibilityRole="button" onPress={() => void searchReturnLocation()} style={styles.filterSearchButton}>
+                  <Search size={18} />
+                </Pressable>
+                <Pressable accessibilityLabel="Add selected destination" accessibilityRole="button" onPress={addLocationCard} style={styles.filterAddButton}>
+                  <Text style={styles.filterAddText}>+</Text>
+                </Pressable>
+              </View>
+              {locationResults.map((result) => (
+                <Pressable
+                  key={result.id}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setSelectedLocationSuggestion(result);
+                    setLocationSearch(result.displayName);
+                    setLocationResults([]);
+                  }}
+                  style={styles.filterResult}
+                >
+                  <Text style={styles.filterResultName}>{result.name}</Text>
+                  <Text style={styles.filterMuted}>{result.displayName}</Text>
+                </Pressable>
+              ))}
+              {returnLocation ? (
+                <View style={styles.filterResult}>
+                  <Text style={styles.filterResultName}>{returnLocation.name}</Text>
+                  <Text style={styles.filterMuted}>{returnLocation.address}</Text>
+                </View>
+              ) : null}
+              <DriverFilterMap
+                coordinate={returnLocation}
+                regions={[]}
+                onSelectCoordinate={(coordinate: { latitude: number; longitude: number }) =>
+                  setReturnLocation({
+                    name: 'Selected map location',
+                    address: `${coordinate.latitude.toFixed(6)}, ${coordinate.longitude.toFixed(6)}`,
+                    latitude: coordinate.latitude,
+                    longitude: coordinate.longitude,
+                  })
+                }
+              />
+              {returnLocationCards.map((card) => (
+                <View key={card.id} style={styles.savedCard}>
+                  <Pressable
+                    accessibilityLabel={activeFilterCardId === card.id ? 'Unselect return location card' : 'Select return location card'}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      if (activeFilterType === 'RETURN_LOCATION' && activeFilterCardId === card.id) {
+                        setActiveFilterType(null);
+                        setActiveFilterCardId(null);
+                        setReturnLocation(null);
+                      } else {
+                        setActiveFilterType('RETURN_LOCATION');
+                        setActiveFilterCardId(card.id);
+                        setReturnLocation(card);
+                        setPreferredRegions([]);
+                      }
+                    }}
+                    style={[styles.selectionControl, activeFilterType === 'RETURN_LOCATION' && activeFilterCardId === card.id && styles.selectionControlActive]}
+                  >
+                    {activeFilterType === 'RETURN_LOCATION' && activeFilterCardId === card.id ? <Text style={styles.selectionTick}>✓</Text> : null}
+                  </Pressable>
+                  <View style={styles.savedCardCopy}>
+                    <Text style={styles.savedCardName}>{card.name}</Text>
+                    <Text style={styles.filterMuted}>{card.address}</Text>
+                  </View>
+                  <Pressable
+                    accessibilityLabel={`Delete ${card.name}`}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setReturnLocationCards((current) => current.filter((item) => item.id !== card.id));
+                      if (activeFilterCardId === card.id) {
+                        setActiveFilterType(null);
+                        setActiveFilterCardId(null);
+                        setReturnLocation(null);
+                      }
+                    }}
+                    style={styles.deleteButton}
+                  >
+                    <Text style={styles.deleteButtonText}>Delete</Text>
+                  </Pressable>
+                </View>
+              ))}
+
+              <Pressable
+                accessibilityRole="button"
+                disabled={Boolean(working)}
+                onPress={() => void saveFilters()}
+                style={styles.filterSaveButton}
+              >
+                <Text style={styles.filterSaveText}>{working === 'preferences' ? 'Saving…' : 'Save'}</Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       <View
         pointerEvents="box-none"
@@ -1654,6 +2162,82 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
   },
   unreadNotification: { borderLeftWidth: 4, borderLeftColor: COLORS.accent },
+  filterModalBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  filterPanel: {
+    width: '100%',
+    maxWidth: 430,
+    maxHeight: '82%',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    backgroundColor: COLORS.surface,
+    paddingBottom: 18,
+  },
+  filterHeader: {
+    minHeight: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  filterTitle: { color: COLORS.ink, fontSize: 18, fontWeight: '800' },
+  filterClose: { color: COLORS.ink, fontSize: 14, fontWeight: '700' },
+  filterCloseButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, borderWidth: 1, borderColor: COLORS.border },
+  filterContent: { padding: 18, paddingBottom: 28, gap: 10 },
+  filterSwitchRow: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  filterLabel: { color: COLORS.ink, fontSize: 15, fontWeight: '700' },
+  filterSectionTitle: { marginTop: 12, color: COLORS.ink, fontSize: 15, fontWeight: '800' },
+  filterSearch: {
+    height: 46,
+    marginTop: 6,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    color: COLORS.ink,
+  },
+  filterSearchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  filterSearchInput: { flex: 1, height: 46, borderWidth: 1, borderColor: COLORS.border, borderRadius: 10, paddingHorizontal: 12, color: COLORS.ink },
+  filterSearchButton: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 10, borderWidth: 1, borderColor: COLORS.border },
+  filterAddButton: { width: 38, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#000000' },
+  filterAddText: { color: '#FFFFFF', fontSize: 22, lineHeight: 24, fontWeight: '700' },
+  regionDraftCard: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, padding: 10, gap: 8 },
+  regionChip: { alignSelf: 'flex-start', borderRadius: 16, borderWidth: 1, borderColor: COLORS.border, paddingHorizontal: 10, paddingVertical: 6 },
+  regionChipText: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
+  smallBlackButton: { height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: '#000000' },
+  smallBlackButtonText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  manualDrawingCard: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, padding: 10, gap: 8 },
+  manualDrawingTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '800' },
+  manualDrawingCopy: { color: COLORS.muted, fontSize: 12, lineHeight: 17 },
+  manualDrawingActions: { flexDirection: 'row', gap: 8 },
+  manualDrawingSecondary: { flex: 1, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: COLORS.border },
+  manualDrawingSecondaryText: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
+  manualDrawingPrimary: { flex: 1, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: '#000000' },
+  manualDrawingPrimaryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  savedCard: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, padding: 10 },
+  selectionControl: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1.5, borderColor: COLORS.ink },
+  selectionControlActive: { backgroundColor: '#16A34A', borderColor: '#16A34A' },
+  selectionTick: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
+  savedCardCopy: { flex: 1, gap: 2 },
+  savedCardName: { color: COLORS.ink, fontSize: 13, fontWeight: '800' },
+  savedRegionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  savedCardX: { color: COLORS.ink, fontSize: 18, lineHeight: 20, paddingHorizontal: 4 },
+  deleteButton: { paddingHorizontal: 8, paddingVertical: 6 },
+  deleteButtonText: { color: '#B00020', fontSize: 11, fontWeight: '800' },
+  regionRemoveRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+  regionRemoveButton: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 7 },
+  regionRemoveText: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
+  filterResult: { gap: 3, borderWidth: 1, borderColor: COLORS.border, borderRadius: 10, padding: 10 },
+  filterResultName: { color: COLORS.ink, fontSize: 13, fontWeight: '700' },
+  filterMuted: { color: COLORS.muted, fontSize: 12, lineHeight: 17 },
+  filterSaveButton: { height: 48, marginTop: 10, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#000000' },
+  filterSaveText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   tabPositioner: {
     position: 'absolute',
     right: 16,

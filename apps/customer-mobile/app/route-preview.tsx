@@ -237,11 +237,12 @@ const rideProducts: RideProduct[] = [
   },
   {
     code: 'TRANSPORT',
-    category: 'Transport',
-    name: 'Transport',
+    category: 'Parcel',
+    name: 'Parcel',
     detail: 'Coming Soon',
-    image: require('../assets/category-transport.jpeg'),
+    image: require('../assets/category-package.jpeg'),
   },
+  // Transport remains available with code 'TRANSPORT'; its old UI entry used the transport asset.
   {
     code: 'MACHINERY',
     category: 'Machinery',

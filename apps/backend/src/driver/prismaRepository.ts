@@ -12,11 +12,129 @@ import type {
   DriverNotification,
   DriverProfileRecord,
   DriverProfileUpdate,
+  DriverFilterPreferences,
   DriverRepository,
   DriverRideRecord,
   DriverRideRequest,
   RentalWaitingAction,
 } from './types.js';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+export function istDateKey(value: Date): string {
+  const ist = new Date(value.getTime() + 330 * 60 * 1000);
+  return `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}-${String(ist.getUTCDate()).padStart(2, '0')}`;
+}
+
+export function istMidnightUtcMs(dateKey: string): number {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  return Date.UTC(year, month - 1, day) - 330 * 60 * 1000;
+}
+
+function normalizeSavedLocation(value: Record<string, unknown>): {
+  name: string;
+  address: string;
+  placeId?: string;
+  latitude: number;
+  longitude: number;
+} | null {
+  const latitude = typeof value.latitude === 'number' ? value.latitude : Number(value.latitude);
+  const longitude = typeof value.longitude === 'number' ? value.longitude : Number(value.longitude);
+  if (
+    typeof value.name !== 'string' ||
+    typeof value.address !== 'string' ||
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
+  ) {
+    return null;
+  }
+  return {
+    name: value.name,
+    address: value.address,
+    ...(typeof value.placeId === 'string' ? { placeId: value.placeId } : {}),
+    latitude,
+    longitude,
+  };
+}
+
+function pointInPolygon(latitude: number, longitude: number, polygon: unknown): boolean {
+  if (!isRecord(polygon) || !Array.isArray(polygon.coordinates)) return false;
+  if (polygon.type === 'MultiPolygon') {
+    return (polygon.coordinates as unknown[]).some((coordinates) =>
+      pointInPolygon(latitude, longitude, { type: 'Polygon', coordinates }),
+    );
+  }
+  if (polygon.type !== 'Polygon') return false;
+  const rings = polygon.coordinates as unknown[];
+  const outer = rings[0];
+  if (!Array.isArray(outer) || outer.length < 3) return false;
+  let inside = false;
+  for (let index = 0, previous = outer.length - 1; index < outer.length; previous = index++) {
+    const point = outer[index];
+    const previousPoint = outer[previous];
+    if (!Array.isArray(point) || !Array.isArray(previousPoint)) continue;
+    const pointLongitude = Number(point[0]);
+    const pointLatitude = Number(point[1]);
+    const previousLongitude = Number(previousPoint[0]);
+    const previousLatitude = Number(previousPoint[1]);
+    if (
+      ((pointLatitude > latitude) !== (previousLatitude > latitude)) &&
+      longitude < ((previousLongitude - pointLongitude) * (latitude - pointLatitude)) /
+        ((previousLatitude - pointLatitude) || 0.000000001) + pointLongitude
+    ) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+export function matchesDriverFilters(
+  profile: {
+    getRides: boolean;
+    getParcels: boolean;
+    preferredRegions: unknown;
+    returnLocation: unknown;
+    returnLocationRadiusKm: unknown;
+  },
+  booking: { isRental: boolean; serviceType: { code: string }; pickupAddress: { latitude: unknown; longitude: unknown }; dropoffAddress: { latitude: unknown; longitude: unknown } | null },
+): boolean {
+  const isParcel = /PARCEL|COURIER/i.test(booking.serviceType.code);
+  if (isParcel ? !profile.getParcels : !profile.getRides) return false;
+  const dropoff = booking.dropoffAddress;
+  if (!dropoff || dropoff.latitude === null || dropoff.longitude === null) return false;
+  const dropCoordinates = { latitude: Number(dropoff.latitude), longitude: Number(dropoff.longitude) };
+  if (!Number.isFinite(dropCoordinates.latitude) || !Number.isFinite(dropCoordinates.longitude)) return false;
+
+  const preferredRegions = Array.isArray(profile.preferredRegions) ? profile.preferredRegions : [];
+  if (preferredRegions.length > 0) {
+    const pickupCoordinates = {
+      latitude: Number(booking.pickupAddress.latitude),
+      longitude: Number(booking.pickupAddress.longitude),
+    };
+    const insidePickup = Number.isFinite(pickupCoordinates.latitude) &&
+      Number.isFinite(pickupCoordinates.longitude) &&
+      preferredRegions.some((region) =>
+        isRecord(region) &&
+        pointInPolygon(pickupCoordinates.latitude, pickupCoordinates.longitude, region.boundary),
+      );
+    const insideDrop = preferredRegions.some((region) =>
+      isRecord(region) &&
+      pointInPolygon(dropCoordinates.latitude, dropCoordinates.longitude, region.boundary),
+    );
+    if (!insidePickup && !insideDrop) return false;
+  }
+  const returnLocation = isRecord(profile.returnLocation) ? normalizeSavedLocation(profile.returnLocation) : null;
+  if (returnLocation) {
+    if (distanceKm(dropCoordinates, returnLocation) > Number(profile.returnLocationRadiusKm)) return false;
+  }
+  return true;
+}
 
 const profileInclude = {
   user: true,
@@ -116,6 +234,20 @@ function mapProfile(profile: DriverProfileWithRelations): DriverProfileRecord {
     isPhoneVerified: profile.user.isPhoneVerified,
     verificationStatus: profile.status,
     isAvailable: profile.isAvailable,
+    dutyStartedAt: profile.dutyStartedAt,
+    dutyDate: profile.dutyDate,
+    cumulativeDutyMs: profile.cumulativeDutyMs,
+    getRides: profile.getRides,
+    getParcels: profile.getParcels,
+    preferredRegions: Array.isArray(profile.preferredRegions) ? profile.preferredRegions : [],
+    returnLocation: isRecord(profile.returnLocation) ? normalizeSavedLocation(profile.returnLocation) : null,
+    returnLocationRadiusKm: Number(profile.returnLocationRadiusKm),
+    regionCards: Array.isArray(profile.regionCards) ? profile.regionCards : [],
+    returnLocationCards: Array.isArray(profile.returnLocationCards) ? profile.returnLocationCards : [],
+    activeFilterType: profile.activeFilterType === 'REGION' || profile.activeFilterType === 'RETURN_LOCATION'
+      ? profile.activeFilterType
+      : null,
+    activeFilterCardId: profile.activeFilterCardId,
     currentLatitude: profile.currentLatitude === null ? null : Number(profile.currentLatitude),
     currentLongitude: profile.currentLongitude === null ? null : Number(profile.currentLongitude),
     locationUpdatedAt: profile.locationUpdatedAt,
@@ -334,6 +466,29 @@ export class PrismaDriverRepository implements DriverRepository {
     });
   }
 
+  async updatePreferences(
+    userId: string,
+    input: DriverFilterPreferences,
+  ): Promise<DriverProfileRecord> {
+    await this.database.driverProfile.update({
+      where: { userId },
+      data: {
+        getRides: input.getRides,
+        getParcels: input.getParcels,
+        preferredRegions: input.preferredRegions as Prisma.InputJsonValue,
+        returnLocation: input.returnLocation as Prisma.InputJsonValue | undefined,
+        returnLocationRadiusKm: input.returnLocationRadiusKm,
+        regionCards: input.regionCards as Prisma.InputJsonValue,
+        returnLocationCards: input.returnLocationCards as Prisma.InputJsonValue,
+        activeFilterType: input.activeFilterType,
+        activeFilterCardId: input.activeFilterCardId,
+      },
+    });
+    const updated = await this.getProfile(userId);
+    if (!updated) throw new Error('Driver profile disappeared during preference update.');
+    return updated;
+  }
+
   async setAvailability(
     userId: string,
     isAvailable: boolean,
@@ -360,21 +515,109 @@ export class PrismaDriverRepository implements DriverRepository {
       }
     }
 
-    await this.database.driverProfile.update({
-      where: { userId },
-      data: isAvailable
-        ? {
+    await this.database.$transaction(async (transaction) => {
+      const current = await transaction.driverProfile.findUnique({
+        where: { userId },
+        select: {
+          id: true,
+          isAvailable: true,
+          dutyStartedAt: true,
+          dutyDate: true,
+          cumulativeDutyMs: true,
+        },
+      });
+      if (!current) throw new AppError(404, 'DRIVER_PROFILE_NOT_FOUND', 'Driver profile was not found.');
+      const istDate = istDateKey(now);
+
+      if (isAvailable) {
+        if (current.isAvailable && current.dutyStartedAt) return;
+        const today = await transaction.driverDutyDay.findUnique({
+          where: {
+            driverProfileId_dateKey: {
+              driverProfileId: current.id,
+              dateKey: istDate,
+            },
+          },
+          select: { cumulativeDutyMs: true },
+        });
+        await transaction.driverProfile.update({
+          where: { userId },
+          data: {
             isAvailable: true,
+            dutyStartedAt: now,
+            dutyDate: istDate,
+            cumulativeDutyMs: today?.cumulativeDutyMs ?? 0,
             currentLatitude: coordinates!.latitude,
             currentLongitude: coordinates!.longitude,
             locationUpdatedAt: now,
-          }
-        : {
-            isAvailable: false,
-            currentLatitude: null,
-            currentLongitude: null,
-            locationUpdatedAt: null,
           },
+        });
+        return;
+      }
+
+      if (!current.isAvailable) return;
+      let cumulativeDutyMs = 0;
+      if (current.dutyStartedAt) {
+        let segmentStart = current.dutyStartedAt.getTime();
+        const segmentEnd = now.getTime();
+        if (segmentEnd > segmentStart) {
+          let cursorDate = istDateKey(new Date(segmentStart));
+          while (cursorDate <= istDate) {
+            const cursorMidnight = istMidnightUtcMs(cursorDate);
+            const nextMidnight = cursorMidnight + 24 * 60 * 60 * 1000;
+            const segmentWithinDate = Math.max(
+              0,
+              Math.min(segmentEnd, nextMidnight) - Math.max(segmentStart, cursorMidnight),
+            );
+            if (segmentWithinDate > 0) {
+              await transaction.driverDutyDay.upsert({
+                where: {
+                  driverProfileId_dateKey: {
+                    driverProfileId: current.id,
+                    dateKey: cursorDate,
+                  },
+                },
+                create: {
+                  driverProfileId: current.id,
+                  dateKey: cursorDate,
+                  cumulativeDutyMs: segmentWithinDate,
+                },
+                update: {
+                  cumulativeDutyMs: {
+                    increment: segmentWithinDate,
+                  },
+                },
+              });
+              if (cursorDate === istDate) cumulativeDutyMs += segmentWithinDate;
+            }
+            if (nextMidnight >= segmentEnd) break;
+            cursorDate = istDateKey(new Date(nextMidnight));
+            segmentStart = Math.max(segmentStart, cursorMidnight);
+          }
+        }
+      }
+      const todayDuty = await transaction.driverDutyDay.findUnique({
+        where: {
+          driverProfileId_dateKey: {
+            driverProfileId: current.id,
+            dateKey: istDate,
+          },
+        },
+        select: { cumulativeDutyMs: true },
+      });
+      cumulativeDutyMs = todayDuty?.cumulativeDutyMs ?? cumulativeDutyMs;
+      await transaction.driverProfile.update({
+        where: { userId },
+        data: {
+          isAvailable: false,
+          dutyStartedAt: null,
+          dutyDate: istDate,
+          cumulativeDutyMs,
+          currentLatitude: null,
+          currentLongitude: null,
+          locationUpdatedAt: null,
+        },
+      });
     }).catch((error: unknown) => {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new AppError(404, 'DRIVER_PROFILE_NOT_FOUND', 'Driver profile was not found.');
@@ -522,6 +765,7 @@ export class PrismaDriverRepository implements DriverRepository {
       ) {
         continue;
       }
+      if (!matchesDriverFilters(profile, booking)) continue;
       const pickup = {
         latitude: Number(booking.pickupAddress.latitude),
         longitude: Number(booking.pickupAddress.longitude),
@@ -672,6 +916,9 @@ export class PrismaDriverRepository implements DriverRepository {
         booking.pickupAddress.longitude === null
       ) {
         throw new AppError(409, 'RIDE_REQUEST_LOCATION_UNAVAILABLE', 'The ride pickup location is unavailable.');
+      }
+      if (!matchesDriverFilters(profile, booking)) {
+        throw new AppError(409, 'RIDE_REQUEST_FILTERED', 'This request does not match your saved ride preferences.');
       }
       const distanceFromPickup = distanceKm(
         {

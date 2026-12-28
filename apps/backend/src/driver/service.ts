@@ -6,6 +6,7 @@ import type {
   DriverNotification,
   DriverProfileRecord,
   DriverProfileUpdate,
+  DriverFilterPreferences,
   DriverRepository,
   DriverRideRecord,
   DriverRideRequest,
@@ -40,6 +41,10 @@ export class DriverService {
 
   updateProfile(userId: string, input: DriverProfileUpdate): Promise<DriverProfileRecord> {
     return this.repository.updateProfile(userId, input);
+  }
+
+  updatePreferences(userId: string, input: DriverFilterPreferences): Promise<DriverProfileRecord> {
+    return this.repository.updatePreferences(userId, input);
   }
 
   setAvailability(

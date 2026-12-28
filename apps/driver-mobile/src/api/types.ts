@@ -38,6 +38,24 @@ export interface DriverVehicle {
 export interface DriverProfile extends DriverProfileResponse {
   userId: string;
   isAvailable: boolean;
+  dutyStartedAt: string | null;
+  dutyDate: string | null;
+  cumulativeDutyMs: number;
+  getRides: boolean;
+  getParcels: boolean;
+  preferredRegions: unknown[];
+  returnLocation: {
+    name: string;
+    address: string;
+    placeId?: string;
+    latitude: number;
+    longitude: number;
+  } | null;
+  returnLocationRadiusKm: number;
+  regionCards: unknown[];
+  returnLocationCards: unknown[];
+  activeFilterType: 'REGION' | 'RETURN_LOCATION' | null;
+  activeFilterCardId: string | null;
   currentLatitude: number | null;
   currentLongitude: number | null;
   locationUpdatedAt: string | null;

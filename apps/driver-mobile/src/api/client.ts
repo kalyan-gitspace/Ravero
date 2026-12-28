@@ -188,6 +188,97 @@ class DriverApiClient {
     ).profile;
   }
 
+  async searchPlaces(input: string, bias?: { latitude: number; longitude: number }): Promise<{
+    id: string;
+    name: string;
+    displayName: string;
+    coordinates: { latitude: number; longitude: number };
+  }[]> {
+    const query = new URLSearchParams({ q: input.trim() });
+    if (bias) {
+      query.set('lat', String(bias.latitude));
+      query.set('lon', String(bias.longitude));
+    }
+    const result = await this.request<{
+      results: {
+        id: string;
+        name: string;
+        displayName: string;
+        coordinates: { latitude: number; longitude: number };
+      }[];
+    }>(`/api/v1/driver/place-search?${query.toString()}`);
+    return result.results;
+  }
+
+  async getRegionBoundary(place: {
+    id: string;
+    name: string;
+    coordinates: { latitude: number; longitude: number };
+  }): Promise<{
+    boundaryAvailable?: boolean;
+    message?: string;
+    region: {
+      name: string;
+      placeId: string;
+      boundary: { type: 'Polygon'; coordinates: number[][][] };
+    } | null;
+  }> {
+    return this.request('/api/v1/driver/region-boundary', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: place.name,
+        placeId: place.id,
+        latitude: place.coordinates.latitude,
+        longitude: place.coordinates.longitude,
+      }),
+    });
+  }
+
+  async getPreferences(): Promise<{
+    getRides: boolean;
+    getParcels: boolean;
+    preferredRegions: unknown[];
+    returnLocation: { name: string; address: string; placeId?: string; latitude: number; longitude: number } | null;
+    returnLocationRadiusKm: number;
+    regionCards?: unknown[];
+    returnLocationCards?: unknown[];
+    activeFilterType?: 'REGION' | 'RETURN_LOCATION' | null;
+    activeFilterCardId?: string | null;
+  }> {
+    return (
+      await this.request<{
+        getRides: boolean;
+        getParcels: boolean;
+        preferredRegions: unknown[];
+        returnLocation: { name: string; address: string; placeId?: string; latitude: number; longitude: number } | null;
+        returnLocationRadiusKm: number;
+        regionCards?: unknown[];
+        returnLocationCards?: unknown[];
+        activeFilterType?: 'REGION' | 'RETURN_LOCATION' | null;
+        activeFilterCardId?: string | null;
+      }>('/api/v1/driver/preferences')
+    );
+  }
+
+  async updatePreferences(preferences: {
+    getRides: boolean;
+    getParcels: boolean;
+    preferredRegions: unknown[];
+    returnLocation: { name: string; address: string; placeId?: string; latitude: number; longitude: number } | null;
+    returnLocationRadiusKm: number;
+    regionCards?: unknown[];
+    returnLocationCards?: unknown[];
+    activeFilterType?: 'REGION' | 'RETURN_LOCATION' | null;
+    activeFilterCardId?: string | null;
+  }): Promise<DriverProfile> {
+    return (
+      await this.request<{ profile: DriverProfile }>('/api/v1/driver/preferences', {
+        method: 'PUT',
+        body: JSON.stringify(preferences),
+      })
+    ).profile;
+  }
+
   async updateLocation(coordinates: {
     latitude: number;
     longitude: number;
