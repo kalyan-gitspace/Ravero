@@ -206,21 +206,17 @@ export function DriverFilterMap({
         if (googleMaps && liveMarkerRef.current?.setPosition) {
           liveMarkerRef.current.setPosition(coordinate);
         } else if (googleMaps && mapRef.current) {
-          const AdvancedMarker = (window as any).google?.maps?.marker?.AdvancedMarkerElement;
-          liveMarkerRef.current = AdvancedMarker
-            ? new AdvancedMarker({
-                map: mapRef.current,
-                position: coordinate,
-                title: 'Your live location',
-              })
-            : new googleMaps.Marker({
-                map: mapRef.current,
-                position: coordinate,
-                title: 'Your live location',
-                icon: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(
-                  '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28"><circle cx="14" cy="14" r="14" fill="#4285F4" fill-opacity=".22"/><circle cx="14" cy="14" r="6" fill="#4285F4" stroke="#fff" stroke-width="2"/></svg>',
-                ),
-              });
+          liveMarkerRef.current = new googleMaps.Marker({
+            map: mapRef.current,
+            position: coordinate,
+            title: 'Your live location',
+            icon: {
+              url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28"><circle cx="14" cy="14" r="14" fill="#4285F4" fill-opacity=".22"/><circle cx="14" cy="14" r="6" fill="#4285F4" stroke="#fff" stroke-width="2"/></svg>',
+              ),
+              scaledSize: new googleMaps.Size(28, 28),
+            },
+          });
         }
         if (watchRef.current === null) {
           watchRef.current = navigator.geolocation.watchPosition(
@@ -232,7 +228,9 @@ export function DriverFilterMap({
             (error) => onGpsError?.(
               error.code === error.PERMISSION_DENIED
                 ? 'Location permission was denied.'
-                : 'Device GPS is unavailable.',
+                : error.code === error.TIMEOUT
+                  ? 'Location request timed out.'
+                  : 'Device GPS is unavailable.',
             ),
             { enableHighAccuracy: true, maximumAge: 1000 },
           );
@@ -290,9 +288,9 @@ const styles = StyleSheet.create({
   container: { height: 180, overflow: 'hidden', borderRadius: 12, backgroundColor: '#E5E7E2' },
   message: { position: 'absolute', left: 12, right: 12, top: 12, padding: 10, backgroundColor: '#FFFFFF', color: '#B00020', fontSize: 12 },
   gpsButton: { position: 'absolute', right: 10, bottom: 10, width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D7D7D7', zIndex: 30 },
-  mapTypeControl: { position: 'absolute', top: 8, right: 8, flexDirection: 'row', borderRadius: 8, overflow: 'hidden', borderWidth: 1, borderColor: '#D7D7D7', backgroundColor: '#FFFFFF', zIndex: 30 },
-  mapTypeButton: { height: 28, minWidth: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  mapTypeControl: { position: 'absolute', top: 8, right: 8, flexDirection: 'row', borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: '#D7D7D7', backgroundColor: '#FFFFFF', zIndex: 30 },
+  mapTypeButton: { height: 22, minWidth: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
   mapTypeButtonActive: { backgroundColor: '#111111' },
-  mapTypeText: { color: '#111111', fontSize: 11, fontWeight: '700' },
+  mapTypeText: { color: '#111111', fontSize: 9, fontWeight: '700' },
   mapTypeTextActive: { color: '#FFFFFF' },
 });

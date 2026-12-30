@@ -48,6 +48,10 @@ const sheetExpandedPosition = 310;                 // Expanded sheet height
 
 interface PilotHomeSheetProps {
   isAvailable: boolean;
+  activeTarget: {
+    name: string;
+    address: string;
+  } | null;
   dutyStartedAt?: string | null;
   dutyDate?: string | null;
   cumulativeDutyMs?: number;
@@ -62,6 +66,7 @@ interface PilotHomeSheetProps {
 
 export function PilotHomeSheet({
   isAvailable,
+  activeTarget,
   dutyStartedAt,
   dutyDate,
   cumulativeDutyMs = 0,
@@ -368,6 +373,14 @@ export function PilotHomeSheet({
                 <Text selectable={false} style={styles.loginTime}>{timeLabel}</Text>
               </View>
             </View>
+            {activeTarget ? (
+              <View style={styles.targetingBox}>
+                <Text style={styles.targetingHeading}>Targeting</Text>
+                <Text style={styles.targetingAddress}>
+                  {`${activeTarget.name} - ${activeTarget.address}`}
+                </Text>
+              </View>
+            ) : null}
             {dutyError ? (
               <Text accessibilityRole="alert" nativeID="pilot-duty-error" selectable={false} style={styles.dutyErrorText}>
                 {dutyError}
@@ -471,6 +484,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 5,
     borderColor: '#000000',
+    overflow: 'hidden',
   },
   handleArea: {
     height: 22,
@@ -550,6 +564,27 @@ const styles = StyleSheet.create({
     fontFamily: 'Digital7',
     fontSize: 24,
     lineHeight: 28,
+  },
+  targetingBox: {
+    width: '82%',
+    marginTop: 46,
+    borderWidth: 1.5,
+    borderColor: '#D32F2F',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  targetingHeading: {
+    color: '#10120E',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  targetingAddress: {
+    marginTop: 2,
+    color: '#10120E',
+    fontSize: 11,
+    fontWeight: '400',
+    lineHeight: 16,
   },
   dutyErrorText: {
     marginTop: 8,

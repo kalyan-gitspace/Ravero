@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AppError } from '../src/errors/AppError.js';
-import { istDateKey, istMidnightUtcMs, matchesDriverFilters } from '../src/driver/prismaRepository.js';
+import {
+  classifyTargetRide,
+  istDateKey,
+  istMidnightUtcMs,
+  matchesDriverFilters,
+} from '../src/driver/prismaRepository.js';
 import {
   DRIVER_LOCATION_FRESHNESS_MS,
   DRIVER_MATCHING_RADIUS_KM,
@@ -175,6 +180,22 @@ test('saved geographical filters support region and unrestricted matching', () =
     returnLocation: null,
     returnLocationRadiusKm: 5,
   }, booking), true);
+});
+
+test('target ride matching classifies direct, progress, neutral, and away rides', () => {
+  const driver = { latitude: 17.385, longitude: 78.4867 };
+  const target = {
+    name: 'Gachibowli',
+    address: 'Gachibowli',
+    latitude: 17.4401,
+    longitude: 78.3489,
+  };
+  assert.equal(classifyTargetRide(driver, { latitude: 17.438, longitude: 78.350 }, target).category, 'DIRECT_TARGET');
+  assert.equal(classifyTargetRide(driver, { latitude: 17.40, longitude: 78.42 }, target).category, 'STRONG_PROGRESS');
+  assert.equal(classifyTargetRide(driver, { latitude: 17.395, longitude: 78.45 }, target).category, 'PARTIAL_PROGRESS');
+  assert.equal(classifyTargetRide(driver, driver, target).category, 'NEUTRAL');
+  assert.equal(classifyTargetRide(driver, { latitude: 17.33, longitude: 78.55 }, target).category, 'AWAY_FROM_TARGET');
+  assert.equal(classifyTargetRide(driver, { latitude: 17.438, longitude: 78.350 }, null).category, 'NEUTRAL');
 });
 
 test('driver cannot go online without valid location coordinates', async () => {

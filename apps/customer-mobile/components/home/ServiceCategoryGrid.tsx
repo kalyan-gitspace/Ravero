@@ -25,6 +25,8 @@ export const CATEGORY_ICON_STYLE = {
   imageHeight: 62,
 };
 
+const PARCEL_ICON_SCALE = 1.25;
+
 const categories: {
   name: RideCategory;
   image?: ImageSourcePropType;
@@ -84,7 +86,7 @@ const categories: {
   {
     name: 'Parcel',
     image: require('../../assets/category-package.jpeg'),
-    imageScale: 1.55,
+    imageScale: PARCEL_ICON_SCALE,
     imageOffsetX: 0,
     imageOffsetY: 0,
   },

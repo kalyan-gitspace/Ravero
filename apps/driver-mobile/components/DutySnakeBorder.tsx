@@ -65,6 +65,7 @@ export function DutySnakeBorder({
   const [wipeProgress] = useState(() => new Animated.Value(0));
 
   const [active, setActive] = useState(false);
+  const [animationKind, setAnimationKind] = useState<'on' | 'off'>('on');
   const [size, setSize] = useState({ width: 0, height: 0 });
 
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
@@ -86,18 +87,20 @@ export function DutySnakeBorder({
     if (!wasAvailableRef.current && isAvailable) {
       wasAvailableRef.current = true;
       pendingStartRef.current = true;
+      setAnimationKind('on');
       drawProgress.setValue(0);
       wipeProgress.setValue(0);
       setActive(true);
     } else if (wasAvailableRef.current && !isAvailable) {
       wasAvailableRef.current = false;
-      pendingStartRef.current = false;
       activeAnimationRef.current?.stop();
       activeAnimationRef.current = null;
       isAnimatingRef.current = false;
+      pendingStartRef.current = true;
+      setAnimationKind('off');
       drawProgress.setValue(0);
       wipeProgress.setValue(0);
-      setActive(false);
+      setActive(true);
     }
   }, [drawProgress, isAvailable, wipeProgress]);
 
@@ -203,6 +206,10 @@ export function DutySnakeBorder({
     };
   }, [drawProgress, geometry?.perimeter, wipeProgress]);
 
+  const strokePalette = animationKind === 'off'
+    ? { main: '#EF4444', glow: '#FCA5A5', core: '#FEE2E2' }
+    : { main: '#22C55E', glow: '#86EFAC', core: '#DCFCE7' };
+
   return (
     <View
       nativeID="pilot-duty-snake-layer"
@@ -245,7 +252,7 @@ export function DutySnakeBorder({
           <AnimatedPath
             d={geometry.path}
             fill="none"
-            stroke="#22C55E"
+            stroke={strokePalette.main}
             strokeWidth={SNAKE_STROKE_WIDTH}
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -258,7 +265,7 @@ export function DutySnakeBorder({
           <AnimatedPath
             d={geometry.path}
             fill="none"
-            stroke="#86EFAC"
+            stroke={strokePalette.glow}
             strokeWidth={PEN_GLOW_WIDTH}
             strokeOpacity={animations.drawGlowOpacity}
             strokeLinecap="round"
@@ -268,7 +275,7 @@ export function DutySnakeBorder({
           <AnimatedPath
             d={geometry.path}
             fill="none"
-            stroke="#DCFCE7"
+            stroke={strokePalette.core}
             strokeWidth={PEN_CORE_WIDTH}
             strokeOpacity={animations.drawPenOpacity}
             strokeLinecap="round"
@@ -279,7 +286,7 @@ export function DutySnakeBorder({
           <AnimatedPath
             d={geometry.path}
             fill="none"
-            stroke="#86EFAC"
+            stroke={strokePalette.glow}
             strokeWidth={PEN_GLOW_WIDTH}
             strokeOpacity={animations.wipeGlowOpacity}
             strokeLinecap="round"
@@ -289,7 +296,7 @@ export function DutySnakeBorder({
           <AnimatedPath
             d={geometry.path}
             fill="none"
-            stroke="#DCFCE7"
+            stroke={strokePalette.core}
             strokeWidth={PEN_CORE_WIDTH}
             strokeOpacity={animations.wipePenOpacity}
             strokeLinecap="round"

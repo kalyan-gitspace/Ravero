@@ -129,11 +129,55 @@ export function matchesDriverFilters(
     );
     if (!insidePickup && !insideDrop) return false;
   }
-  const returnLocation = isRecord(profile.returnLocation) ? normalizeSavedLocation(profile.returnLocation) : null;
-  if (returnLocation) {
-    if (distanceKm(dropCoordinates, returnLocation) > Number(profile.returnLocationRadiusKm)) return false;
-  }
+  // Target location affects ranking; it does not invalidate otherwise eligible rides.
   return true;
+}
+
+export const TARGET_MATCH_THRESHOLDS_KM = {
+  directRadiusKm: 5,
+  strongProgressKm: 5,
+  meaningfulProgressKm: 0.5,
+  neutralRadiusKm: 0.5,
+} as const;
+
+export type TargetMatchCategory =
+  | 'DIRECT_TARGET'
+  | 'STRONG_PROGRESS'
+  | 'PARTIAL_PROGRESS'
+  | 'NEUTRAL'
+  | 'AWAY_FROM_TARGET';
+
+export function classifyTargetRide(
+  driver: DriverCoordinates,
+  dropoff: DriverCoordinates,
+  target: unknown,
+): { category: TargetMatchCategory; progressKm: number } {
+  if (!isRecord(target)) {
+    return { category: 'NEUTRAL', progressKm: 0 };
+  }
+  const normalizedTarget = normalizeSavedLocation(target);
+  if (!normalizedTarget) {
+    return { category: 'NEUTRAL', progressKm: 0 };
+  }
+  const currentRemainingKm = distanceKm(driver, normalizedTarget);
+  const proposedRemainingKm = distanceKm(dropoff, normalizedTarget);
+  const progressKm = currentRemainingKm - proposedRemainingKm;
+  if (proposedRemainingKm <= TARGET_MATCH_THRESHOLDS_KM.directRadiusKm) {
+    return { category: 'DIRECT_TARGET', progressKm };
+  }
+  if (
+    progressKm >= TARGET_MATCH_THRESHOLDS_KM.strongProgressKm &&
+    proposedRemainingKm < currentRemainingKm
+  ) {
+    return { category: 'STRONG_PROGRESS', progressKm };
+  }
+  if (progressKm > TARGET_MATCH_THRESHOLDS_KM.meaningfulProgressKm) {
+    return { category: 'PARTIAL_PROGRESS', progressKm };
+  }
+  if (progressKm >= -TARGET_MATCH_THRESHOLDS_KM.neutralRadiusKm) {
+    return { category: 'NEUTRAL', progressKm };
+  }
+  return { category: 'AWAY_FROM_TARGET', progressKm };
 }
 
 const profileInclude = {
@@ -747,6 +791,34 @@ export class PrismaDriverRepository implements DriverRepository {
       latitude: Number(profile.currentLatitude),
       longitude: Number(profile.currentLongitude),
     };
+    const targetCategoryRank: Record<TargetMatchCategory, number> = {
+      DIRECT_TARGET: 0,
+      STRONG_PROGRESS: 1,
+      PARTIAL_PROGRESS: 2,
+      NEUTRAL: 3,
+      AWAY_FROM_TARGET: 4,
+    };
+    candidates.sort((left, right) => {
+      if (!profile.returnLocation) return left.createdAt.getTime() - right.createdAt.getTime();
+      const leftDrop = left.dropoffAddress;
+      const rightDrop = right.dropoffAddress;
+      if (!leftDrop || !rightDrop) return 0;
+      const leftMatch = classifyTargetRide(
+        driverCoordinates,
+        { latitude: Number(leftDrop.latitude), longitude: Number(leftDrop.longitude) },
+        profile.returnLocation,
+      );
+      const rightMatch = classifyTargetRide(
+        driverCoordinates,
+        { latitude: Number(rightDrop.latitude), longitude: Number(rightDrop.longitude) },
+        profile.returnLocation,
+      );
+      const categoryDifference =
+        targetCategoryRank[leftMatch.category] - targetCategoryRank[rightMatch.category];
+      return categoryDifference !== 0
+        ? categoryDifference
+        : rightMatch.progressKm - leftMatch.progressKm;
+    });
     const offers: DriverRideRequest[] = [];
     for (const booking of candidates) {
       if (

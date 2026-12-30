@@ -22,7 +22,7 @@ import {
 } from 'react-native';
 import * as Location from 'expo-location';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bell, House, WalletCards, Inbox, Menu as MenuIcon, Search, X } from 'lucide-react-native';
+import { Bell, House, WalletCards, Inbox, Menu as MenuIcon, Search, Trash2, X } from 'lucide-react-native';
 import type { LucideIcon } from 'lucide-react-native';
 import { BlurView } from 'expo-blur';
 import { DriverApiError, driverApi } from '../src/api/client';
@@ -234,6 +234,7 @@ export default function IndexScreen() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
+  const [filterSuccess, setFilterSuccess] = useState<'selected' | 'cleared' | false>(false);
   const [appIsActive, setAppIsActive] = useState(AppState.currentState === 'active');
   const [currentTime, setCurrentTime] = useState(0);
   const [rentalDistanceKm, setRentalDistanceKm] = useState('');
@@ -804,30 +805,6 @@ export default function IndexScreen() {
     setError(null);
   };
 
-  const addLocationCard = () => {
-    if (!selectedLocationSuggestion) {
-      setError('Select a Google Places result before adding a destination.');
-      return;
-    }
-    const id = `location-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const card: ReturnLocationCard = {
-      id,
-      name: selectedLocationSuggestion.name,
-      address: selectedLocationSuggestion.displayName,
-      placeId: selectedLocationSuggestion.id,
-      latitude: selectedLocationSuggestion.coordinates.latitude,
-      longitude: selectedLocationSuggestion.coordinates.longitude,
-    };
-    setReturnLocationCards((current) => {
-      if (current.some((item) => item.placeId === card.placeId)) return current;
-      return [...current, card];
-    });
-    setSelectedLocationSuggestion(null);
-    setLocationResults([]);
-    setLocationSearch('');
-    setReturnLocation(card);
-  };
-
   const addManualRegion = () => {
     if (!selectedRegionSuggestion) {
       setError('Select a Google Places result before drawing a custom region.');
@@ -886,6 +863,9 @@ export default function IndexScreen() {
       });
       setProfile(updated);
       setFilterVisible(false);
+      setSection('home');
+      setFilterSuccess(savedReturnLocation ? 'selected' : 'cleared');
+      setTimeout(() => setFilterSuccess(false), 2200);
       if (activeFilterType === 'REGION') {
         setNotice('You will get rides only in your selected region(s).');
       } else if (activeFilterType === 'RETURN_LOCATION') {
@@ -1151,6 +1131,7 @@ export default function IndexScreen() {
           />
           <PilotHomeSheet
             isAvailable={Boolean(profile?.isAvailable)}
+            activeTarget={profile?.returnLocation ?? null}
             dutyStartedAt={profile?.dutyStartedAt}
             dutyDate={profile?.dutyDate}
             cumulativeDutyMs={profile?.cumulativeDutyMs}
@@ -1354,6 +1335,8 @@ export default function IndexScreen() {
                 <Switch value={getParcels} onValueChange={setGetParcels} trackColor={{ true: '#16A34A' }} />
               </View>
 
+              {false ? (
+              <>
               <Text style={styles.filterSectionTitle}>Get specific region rides</Text>
               <View style={styles.filterSearchRow}>
                 <TextInput
@@ -1368,9 +1351,6 @@ export default function IndexScreen() {
                 />
                 <Pressable accessibilityLabel="Search region" accessibilityRole="button" onPress={() => void searchRegion()} style={styles.filterSearchButton}>
                   <Search size={18} />
-                </Pressable>
-                <Pressable accessibilityLabel="Add selected region" accessibilityRole="button" onPress={() => void addSelectedRegion()} style={styles.filterAddButton}>
-                  <Text style={styles.filterAddText}>+</Text>
                 </Pressable>
               </View>
               {regionResults.map((result) => (
@@ -1431,7 +1411,15 @@ export default function IndexScreen() {
                 </View>
               ) : null}
               {regionCards.map((card) => (
-                <View key={card.id} style={styles.savedCard}>
+                <View
+                  key={card.id}
+                  style={[
+                    styles.savedCard,
+                    activeFilterType === 'RETURN_LOCATION' && activeFilterCardId === card.id
+                      ? styles.savedCardSelected
+                      : null,
+                  ]}
+                >
                   <Pressable
                     accessibilityLabel={activeFilterCardId === card.id ? 'Unselect region card' : 'Select region card'}
                     accessibilityRole="button"
@@ -1491,11 +1479,13 @@ export default function IndexScreen() {
                     }}
                     style={styles.deleteButton}
                   >
-                    <Text style={styles.deleteButtonText}>Delete</Text>
+                    <Trash2 size={17} color="#B00020" />
                   </Pressable>
                 </View>
               ))}
-              <Text style={styles.filterSectionTitle}>Return to certain location</Text>
+              </>
+              ) : null}
+              <Text style={styles.filterSectionTitle}>Return to Target location</Text>
               <View style={styles.filterSearchRow}>
                 <TextInput
                   value={locationSearch}
@@ -1510,9 +1500,6 @@ export default function IndexScreen() {
                 <Pressable accessibilityLabel="Search destination" accessibilityRole="button" onPress={() => void searchReturnLocation()} style={styles.filterSearchButton}>
                   <Search size={18} />
                 </Pressable>
-                <Pressable accessibilityLabel="Add selected destination" accessibilityRole="button" onPress={addLocationCard} style={styles.filterAddButton}>
-                  <Text style={styles.filterAddText}>+</Text>
-                </Pressable>
               </View>
               {locationResults.map((result) => (
                 <Pressable
@@ -1520,8 +1507,27 @@ export default function IndexScreen() {
                   accessibilityRole="button"
                   onPress={() => {
                     setSelectedLocationSuggestion(result);
-                    setLocationSearch(result.displayName);
+                    const id = `location-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+                    const card: ReturnLocationCard = {
+                      id,
+                      name: result.name,
+                      address: result.displayName,
+                      placeId: result.id,
+                      latitude: result.coordinates.latitude,
+                      longitude: result.coordinates.longitude,
+                    };
+                    const existing = returnLocationCards.find((item) =>
+                      item.placeId && item.placeId === card.placeId,
+                    );
+                    const activatedCard = existing ?? card;
+                    setReturnLocationCards((current) => existing ? current : [...current, card]);
+                    setActiveFilterType('RETURN_LOCATION');
+                    setActiveFilterCardId(activatedCard.id);
+                    setPreferredRegions([]);
+                    setReturnLocation(activatedCard);
+                    setLocationSearch('');
                     setLocationResults([]);
+                    setSelectedLocationSuggestion(null);
                   }}
                   style={styles.filterResult}
                 >
@@ -1529,15 +1535,18 @@ export default function IndexScreen() {
                   <Text style={styles.filterMuted}>{result.displayName}</Text>
                 </Pressable>
               ))}
-              {returnLocation ? (
-                <View style={styles.filterResult}>
-                  <Text style={styles.filterResultName}>{returnLocation.name}</Text>
-                  <Text style={styles.filterMuted}>{returnLocation.address}</Text>
+              {returnLocation && activeFilterCardId ? (
+                <View style={styles.targetingIndicator}>
+                  <Text style={styles.targetingHeading}>Targeting</Text>
+                  <Text style={styles.targetingText}>
+                    {`${returnLocation.name} - ${returnLocation.address}`}
+                  </Text>
                 </View>
               ) : null}
               <DriverFilterMap
                 coordinate={returnLocation}
                 regions={[]}
+                onGpsError={(message) => setError(message)}
                 onSelectCoordinate={(coordinate: { latitude: number; longitude: number }) =>
                   setReturnLocation({
                     name: 'Selected map location',
@@ -1548,9 +1557,17 @@ export default function IndexScreen() {
                 }
               />
               {returnLocationCards.map((card) => (
-                <View key={card.id} style={styles.savedCard}>
+                <View
+                  key={card.id}
+                  style={[
+                    styles.savedCard,
+                    activeFilterType === 'RETURN_LOCATION' && activeFilterCardId === card.id
+                      ? styles.savedCardSelected
+                      : null,
+                  ]}
+                >
                   <Pressable
-                    accessibilityLabel={activeFilterCardId === card.id ? 'Unselect return location card' : 'Select return location card'}
+                    accessibilityLabel={`Select ${card.name}`}
                     accessibilityRole="button"
                     onPress={() => {
                       if (activeFilterType === 'RETURN_LOCATION' && activeFilterCardId === card.id) {
@@ -1585,7 +1602,7 @@ export default function IndexScreen() {
                     }}
                     style={styles.deleteButton}
                   >
-                    <Text style={styles.deleteButtonText}>Delete</Text>
+                    <Trash2 size={17} color="#B00020" />
                   </Pressable>
                 </View>
               ))}
@@ -1602,6 +1619,16 @@ export default function IndexScreen() {
           </View>
         </View>
       </Modal>
+
+      {filterSuccess ? (
+        <View accessibilityLiveRegion="polite" style={styles.filterSuccessPopup}>
+          <Text style={styles.filterSuccessText}>
+            {filterSuccess === 'selected'
+              ? 'Target location is set successfully'
+              : 'Target location cleared. Casual rides enabled'}
+          </Text>
+        </View>
+      ) : null}
 
       <View
         pointerEvents="box-none"
@@ -2205,8 +2232,6 @@ const styles = StyleSheet.create({
   filterSearchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   filterSearchInput: { flex: 1, height: 46, borderWidth: 1, borderColor: COLORS.border, borderRadius: 10, paddingHorizontal: 12, color: COLORS.ink },
   filterSearchButton: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 10, borderWidth: 1, borderColor: COLORS.border },
-  filterAddButton: { width: 38, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#000000' },
-  filterAddText: { color: '#FFFFFF', fontSize: 22, lineHeight: 24, fontWeight: '700' },
   regionDraftCard: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, padding: 10, gap: 8 },
   regionChip: { alignSelf: 'flex-start', borderRadius: 16, borderWidth: 1, borderColor: COLORS.border, paddingHorizontal: 10, paddingVertical: 6 },
   regionChipText: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
@@ -2221,6 +2246,7 @@ const styles = StyleSheet.create({
   manualDrawingPrimary: { flex: 1, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: '#000000' },
   manualDrawingPrimaryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
   savedCard: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, padding: 10 },
+  savedCardSelected: { borderWidth: 2, borderColor: '#000000' },
   selectionControl: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1.5, borderColor: COLORS.ink },
   selectionControlActive: { backgroundColor: '#16A34A', borderColor: '#16A34A' },
   selectionTick: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
@@ -2236,8 +2262,13 @@ const styles = StyleSheet.create({
   filterResult: { gap: 3, borderWidth: 1, borderColor: COLORS.border, borderRadius: 10, padding: 10 },
   filterResultName: { color: COLORS.ink, fontSize: 13, fontWeight: '700' },
   filterMuted: { color: COLORS.muted, fontSize: 12, lineHeight: 17 },
+  targetingIndicator: { borderWidth: 2, borderColor: '#D32F2F', borderRadius: 12, backgroundColor: '#FFFFFF', paddingHorizontal: 12, paddingVertical: 9, gap: 2 },
+  targetingHeading: { color: '#111111', fontSize: 12, fontWeight: '900' },
+  targetingText: { color: '#111111', fontSize: 13, fontWeight: '400' },
   filterSaveButton: { height: 48, marginTop: 10, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#000000' },
   filterSaveText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  filterSuccessPopup: { position: 'absolute', alignSelf: 'center', bottom: 96, width: '78%', maxWidth: 300, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.78)', paddingHorizontal: 14, paddingVertical: 10, zIndex: 100 },
+  filterSuccessText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800', textAlign: 'center' },
   tabPositioner: {
     position: 'absolute',
     right: 16,

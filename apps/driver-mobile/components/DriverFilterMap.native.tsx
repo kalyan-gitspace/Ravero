@@ -8,12 +8,13 @@ export interface DriverFilterMapProps {
   coordinate: { latitude: number; longitude: number } | null;
   regions: { boundary: { type?: 'Polygon' | 'MultiPolygon'; coordinates: unknown } }[];
   onSelectCoordinate?: (coordinate: { latitude: number; longitude: number }) => void;
+  onGpsError?: (message: string) => void;
   drawingMode?: boolean;
   drawingPoints?: { latitude: number; longitude: number }[];
   onDrawingPoint?: (coordinate: { latitude: number; longitude: number }) => void;
 }
 
-export function DriverFilterMap({ coordinate, regions, onSelectCoordinate, drawingMode = false, drawingPoints = [], onDrawingPoint }: DriverFilterMapProps) {
+export function DriverFilterMap({ coordinate, regions, onSelectCoordinate, onGpsError, drawingMode = false, drawingPoints = [], onDrawingPoint }: DriverFilterMapProps) {
   const mapRef = useRef<MapView>(null);
   const [liveCoordinate, setLiveCoordinate] = useState<{ latitude: number; longitude: number } | null>(null);
   const [mapType, setMapType] = useState<'standard' | 'satellite'>('standard');
@@ -21,24 +22,29 @@ export function DriverFilterMap({ coordinate, regions, onSelectCoordinate, drawi
     ? { ...coordinate, latitudeDelta: 0.08, longitudeDelta: 0.08 }
     : { latitude: 17.385, longitude: 78.4867, latitudeDelta: 0.08, longitudeDelta: 0.08 };
   useEffect(() => {
-    let subscription: Location.LocationSubscription | null = null;
-    void Location.requestForegroundPermissionsAsync().then((permission) => {
-      if (!permission.granted) return;
-      void Location.watchPositionAsync(
-        { accuracy: Location.Accuracy.Balanced, timeInterval: 5000, distanceInterval: 10 },
-        (position) => setLiveCoordinate({ latitude: position.coords.latitude, longitude: position.coords.longitude }),
-      ).then((next) => { subscription = next; }).catch(() => undefined);
-    }).catch(() => undefined);
-    return () => subscription?.remove();
-  }, []);
+    if (coordinate) {
+      mapRef.current?.animateToRegion({ ...coordinate, latitudeDelta: 0.08, longitudeDelta: 0.08 });
+    }
+  }, [coordinate]);
 
   const centerOnGps = async () => {
-    const permission = await Location.requestForegroundPermissionsAsync();
-    if (!permission.granted) return;
-    const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-    const next = { latitude: position.coords.latitude, longitude: position.coords.longitude };
-    setLiveCoordinate(next);
-    mapRef.current?.animateToRegion({ ...next, latitudeDelta: 0.01, longitudeDelta: 0.01 });
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (!permission.granted) {
+        onGpsError?.('Location permission was denied.');
+        return;
+      }
+      const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      if (!Number.isFinite(position.coords.latitude) || !Number.isFinite(position.coords.longitude)) {
+        onGpsError?.('Device GPS did not return valid coordinates.');
+        return;
+      }
+      const next = { latitude: position.coords.latitude, longitude: position.coords.longitude };
+      setLiveCoordinate(next);
+      mapRef.current?.animateToRegion({ ...next, latitudeDelta: 0.01, longitudeDelta: 0.01 });
+    } catch (gpsError) {
+      onGpsError?.(gpsError instanceof Error ? gpsError.message : 'Device GPS is unavailable.');
+    }
   };
 
   return (
@@ -119,9 +125,9 @@ const styles = StyleSheet.create({
   gpsButton: { position: 'absolute', right: 10, bottom: 10, width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D7D7D7' },
   liveHalo: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(66,133,244,0.22)' },
   liveDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: '#4285F4', borderWidth: 2, borderColor: '#FFFFFF' },
-  mapTypeControl: { position: 'absolute', top: 8, right: 8, flexDirection: 'row', overflow: 'hidden', borderRadius: 8, borderWidth: 1, borderColor: '#D7D7D7', backgroundColor: '#FFFFFF' },
-  mapTypeButton: { height: 28, minWidth: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  mapTypeControl: { position: 'absolute', top: 8, right: 8, flexDirection: 'row', overflow: 'hidden', borderRadius: 6, borderWidth: 1, borderColor: '#D7D7D7', backgroundColor: '#FFFFFF' },
+  mapTypeButton: { height: 22, minWidth: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
   mapTypeButtonActive: { backgroundColor: '#111111' },
-  mapTypeText: { color: '#111111', fontSize: 11, fontWeight: '700' },
+  mapTypeText: { color: '#111111', fontSize: 9, fontWeight: '700' },
   mapTypeTextActive: { color: '#FFFFFF' },
 });
